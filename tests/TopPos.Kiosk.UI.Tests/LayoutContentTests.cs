@@ -132,7 +132,8 @@ namespace TopPos.Kiosk.UI.Tests
 			nameof(MainWindowPortraitLayout), nameof(MainWindowPortraitMediumLayout), nameof(MainWindowPortraitSmallLayout)
 		};
 
-		// Bez MainWindowViewModel-a (nema okruženja za njega): XAML i resursi layouta (crtež rotacije, logo) se učitavaju i crtaju.
+		// Bez ViewModel-a: XAML i resursi layouta (crtež rotacije, logo) se učitavaju i crtaju. Sa pravim MainWindowViewModel-om:
+		// MainWindowKioskTests.
 		[AvaloniaTheory]
 		[MemberData(nameof(MainWindowLayouts))]
 		public void Main_window_layout_loads_and_renders(string name)
@@ -157,8 +158,8 @@ namespace TopPos.Kiosk.UI.Tests
 			}
 		}
 
-		// Logo brenda (DynamicResource ApplicationLogo) se vidi u zaglavlju svakog layouta. Kontakt podrške u podnožju zavisi
-		// od MainWindowViewModel-a (F4).
+		// Logo brenda (DynamicResource ApplicationLogo) se vidi u zaglavlju svakog layouta. Kontakt podrške u podnožju (vezan za
+		// MainWindowViewModel): MainWindowKioskTests.
 		[AvaloniaTheory]
 		[MemberData(nameof(MainWindowLayoutsInBrands))]
 		public void Main_window_layout_shows_brand_logo(string name, string brand)

@@ -76,13 +76,13 @@
 			<ContentControl Content="{Binding CurrentPage}"/>
 		</DockPanel>
 
-		<!-- Podnožje -->
+		<!-- Podnožje. v4: levo 12 umesto 32 (v2) — telefon podrške u Inter-u na 800×600 ne staje u trećinu širine -->
 		<Grid Grid.Row="2" ColumnDefinitions="*,*,*" IsVisible="{Binding IsPageChromeVisible}">
 			<TextBlock Grid.Column="0"
 					   Text="{Binding TechnicalSupportContact}"
 					   Foreground="#AAFFFFFF"
 					   FontSize="16"
-					   Padding="32 8 8 8"
+					   Padding="12 8 8 8"
 					   VerticalAlignment="Center"/>
 		</Grid>
 	</Grid>
