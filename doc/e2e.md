@@ -40,7 +40,11 @@ najduže su klase plaćanja, redova potvrda i neuspele potvrde ostavljanja (mnog
   kioska uključuje pristupačnost u sesiji (`org.a11y.Status.IsEnabled`) i ona ostaje uključena.
 - Serijski uređaji idu preko pty parova koje pravi simulator (`KioskPortName`, putanje u `/tmp/toppos-e2e/dev`) —
   com0com nije potreban. `SerialControllerTests` rade.
-- Testovi sa pravim mišem se preskaču (AT-SPI nema klik mišem, Wayland ne dozvoljava ubacivanje).
+- Testovi sa pravim mišem: na Linuxu je to dodir virtuelnog touchscreen-a (`/dev/uinput`, put kao sa pravog ekrana:
+  kernel → libinput → kompozitor → XWayland → kiosk) na sredini kontrole u koordinatama ekrana (AT-SPI). Jednom, samo u
+  E2E VM-u: `sudo tools/install-e2e-touch.sh` (udev `uaccess`: uređaj za korisnika lokalne sesije). Bez toga se ti testovi
+  preskaču. Podržan je jedan izlaz sa početkom u (0, 0) i skaliranje 1; veličina izlaza je X11 root (XWayland), a kad se
+  razlikuje (XWayland je zaokružuje, npr. 2304 za izlaz 2311) preko `TOPPOS_E2E_TOUCH_SCREEN`.
 - ~2 GB slobodno u `/tmp` (`run-e2e.sh` proverava).
 - Komande Agenta: kiosk prima samo root, pa ih test klijent šalje kroz `sudo -k -n` (odluka D4). Jednom, kao E2E nalog
   (samo u E2E VM-u; nalog već ima pun sudo, pravilo mu samo uklanja lozinku za ovaj klijent):
@@ -91,12 +95,13 @@ U sandbox-u palog testa:
 | `TOPPOS_E2E=1` | uključuje E2E testove (skripte je postavljaju) |
 | `TOPPOS_E2E_KEEP=1` | čuva sandbox i testova koji su prošli |
 | `TOPPOS_E2E_SCREEN` | veličina prozora kiosk-a `ŠIRINAxVISINA`, a time i layout (flota: `1280x800` Landscape Large, `600x1024` Portrait Small, `1024x768` Landscape Medium); bez nje 1280×800 iz šablona. Prozor je bez okvira i mora stati u radnu površinu (bez taskbar-a/panela): Windows to proverava `check-screen.ps1`, Linux nema proveru |
+| `TOPPOS_E2E_TOUCH_SCREEN` | Linux: veličina izlaza za virtuelni touchscreen `ŠIRINAxVISINA` (uređaj pokriva ceo izlaz; jedan izlaz od (0, 0)); bez nje X11 root (XWayland). Samo kad se razlikuje od root-a |
 | `TOPPOS_E2E_SCANNER_PORTS`, `TOPPOS_E2E_POS_PORTS`, `TOPPOS_E2E_LOCKER_PORTS` | Windows: com0com parovi `kiosk,simulator` |
 | `TOPPOS_E2E_AGENT_CLIENT` | Linux: test klijent za root (podrazumevano `/usr/local/lib/toppos-e2e/agent-client/TopPos.AgentPipe.TestClient`) |
 
 ## Poznata ograničenja
 
-- Testovi sa pravim mišem rade samo na Windows-u.
+- Testovi sa pravim mišem na Linuxu traže `tools/install-e2e-touch.sh` (inače se preskaču).
 - Na Windows-u je jednom (10.11.2026) zahtev harness-a ka simulatoru servera obrađen tek posle 14 s (harness čeka
   10 s); uzrok nije nađen — simulator od tada beleži prijem i čitanje tela zahteva.
 - Kraj Windows sesije (WM_QUERYENDSESSION) v4 još ne obrađuje (F7).

@@ -3,15 +3,15 @@ using Xunit;
 namespace TopPos.E2E.Tests.Infrastructure
 {
 	/// <summary>
-	/// v4: E2E test sa pravim mišem (Home, dug pritisak). Na Linuxu ga UI ne podržava (<see cref="AtSpiKioskUi"/>: AT-SPI nema
-	/// klik mišem, Wayland ne dozvoljava ubacivanje), pa se preskače bez pokretanja sesije.
+	/// v4: E2E test sa pravim pritiskom (Home, dug pritisak). Windows: miš (FlaUI). Linux: dodir virtuelnog touchscreen-a
+	/// (<see cref="UinputTouchscreen"/>); bez pristupa <c>/dev/uinput</c> se preskače bez pokretanja sesije.
 	/// </summary>
 	public sealed class RealMouseFactAttribute : SkippableFactAttribute
 	{
 		public RealMouseFactAttribute()
 		{
-			if (OperatingSystem.IsLinux()) {
-				Skip = RealMouse.SkipReason;
+			if (RealMouse.SkipReason is { } reason) {
+				Skip = reason;
 			}
 		}
 	}
@@ -21,14 +21,18 @@ namespace TopPos.E2E.Tests.Infrastructure
 	{
 		public RealMouseTheoryAttribute()
 		{
-			if (OperatingSystem.IsLinux()) {
-				Skip = RealMouse.SkipReason;
+			if (RealMouse.SkipReason is { } reason) {
+				Skip = reason;
 			}
 		}
 	}
 
 	internal static class RealMouse
 	{
-		public const string SkipReason = "Pravi miš (Home, dug pritisak) na Linuxu nije podržan u E2E (AT-SPI nema klik mišem, Wayland ne dozvoljava ubacivanje).";
+		/// <summary>Null kad pravi pritisak radi (Windows; Linux sa pristupom /dev/uinput).</summary>
+		public static string? SkipReason
+			=> OperatingSystem.IsLinux() && UinputTouchscreen.UnavailableReason is { } reason
+				? $"Pravi pritisak (Home, dug pritisak) na Linuxu: {reason}."
+				: null;
 	}
 }

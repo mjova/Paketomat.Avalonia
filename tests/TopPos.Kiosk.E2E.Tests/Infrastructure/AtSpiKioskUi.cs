@@ -11,14 +11,16 @@ namespace TopPos.E2E.Tests.Infrastructure
 	/// v4: Linux implementacija <see cref="KioskUi"/> preko AT-SPI (D-Bus, Tmds.DBus.Protocol kao Avalonia). Avalonia izlaže
 	/// AutomationId kao <c>AccessibleId</c> (ručno provereno na Debian VM-u sa pyatspi, 9.11.2026). Pritisak je
 	/// <c>Action.DoAction(0)</c> (kao UIA Invoke — ne prolazi kroz miš); omogućen = stanje SENSITIVE, prikazan = VISIBLE ili
-	/// SHOWING. Pravi miš (Home, dug pritisak) nema prenosiv put na Wayland-u — takvi testovi se na Linuxu preskaču.
+	/// SHOWING. Pravi pritisak (Home, dug pritisak) je dodir virtuelnog touchscreen-a (<see cref="UinputTouchscreen"/>) na
+	/// sredini kontrole u koordinatama ekrana — kiosk na Linuxu radi pod XWayland-om, pa X11 zna položaj prozora.
 	/// </summary>
 	[SupportedOSPlatform("linux")]
 	public sealed class AtSpiKioskUi : KioskUi
 	{
 		private const string AccessibleInterface = "org.a11y.atspi.Accessible";
 		private const string RootPath = "/org/a11y/atspi/accessible/root";
-		private const string MouseSkipReason = "Pravi miš (Home, dug pritisak) na Linuxu nije podržan u E2E (AT-SPI nema klik mišem, Wayland ne dozvoljava ubacivanje).";
+		// AtspiCoordType
+		private const uint CoordScreen = 0, CoordWindow = 1;
 
 		// AtspiStateType (at-spi2-core atspi-constants.h)
 		private const int StateEnabled = 8;
@@ -200,14 +202,42 @@ namespace TopPos.E2E.Tests.Infrastructure
 			_trace($"UI: tap {automationId}");
 		}
 
-		public override Task PressWithMouseAsync(string automationId, TimeSpan? hold = null, bool requireEnabled = true)
-			=> throw new SkipException(MouseSkipReason);
+		/// <summary>Pravi pritisak (dodir) na sredinu kontrole; <paramref name="hold"/> &gt; LongPressThreshold (3 s) je dug pritisak.</summary>
+		public override async Task PressWithMouseAsync(string automationId, TimeSpan? hold = null, bool requireEnabled = true)
+		{
+			_ = await Task.Run(() => UinputTouchscreen.Shared).ConfigureAwait(false);	// pre traženja kontrole: stanje koje se čeka ne traje
+			var node = requireEnabled
+				? await WaitForNodeAsync(automationId).ConfigureAwait(false)
+				: await Poll.UntilAsync(() => FindAsync(automationId), DefaultTimeout, $"element \"{automationId}\"", _guard).ConfigureAwait(false);
+			await ClickAtAsync(await CenterOnScreenAsync(node).ConfigureAwait(false), automationId, hold).ConfigureAwait(false);
+		}
 
-		public override Task<Point> GetClickablePointAsync(string automationId)
-			=> throw new SkipException(MouseSkipReason);
+		/// <summary>
+		/// Tačka za dodir (sredina kontrole na ekranu), uzeta unapred — dodir posle toga ne zove AT-SPI. Priprema i virtuelni
+		/// touchscreen, da njegovo pravljenje (~1,5 s) ne pada u vremenski osetljiv korak.
+		/// </summary>
+		public override async Task<Point> GetClickablePointAsync(string automationId)
+		{
+			_ = await Task.Run(() => UinputTouchscreen.Shared).ConfigureAwait(false);
+			return await CenterOnScreenAsync(await WaitForNodeAsync(automationId).ConfigureAwait(false)).ConfigureAwait(false);
+		}
 
-		public override Task ClickAtAsync(Point point, string what, TimeSpan? hold = null)
-			=> throw new SkipException(MouseSkipReason);
+		/// <summary>Dodir na tačku ekrana (bez AT-SPI poziva); <paramref name="what"/> je samo za trace.</summary>
+		public override async Task ClickAtAsync(Point point, string what, TimeSpan? hold = null)
+		{
+			var duration = hold ?? TimeSpan.FromMilliseconds(80);
+			await UinputTouchscreen.Shared.TapAsync(point, duration).ConfigureAwait(false);
+			_trace($"UI: dodir {what} @ ({point.X}, {point.Y}) ({duration.TotalMilliseconds:0} ms, {UinputTouchscreen.Shared})");
+		}
+
+		private async Task<Point> CenterOnScreenAsync(Node node)
+		{
+			var extents = await ExtentsAsync(node, CoordScreen).ConfigureAwait(false);
+			if (extents.Width <= 0 || extents.Height <= 0) {
+				throw new E2EException($"AT-SPI: element {node.Path} nema veličinu na ekranu ({extents}).");
+			}
+			return new Point(extents.X + extents.Width / 2, extents.Y + extents.Height / 2);
+		}
 
 		public override async Task<string> WaitForTextAsync(string text, TimeSpan? timeout = null)
 		{
@@ -229,12 +259,15 @@ namespace TopPos.E2E.Tests.Infrastructure
 		{
 			var node = await Poll.UntilAsync(() => FindAsync(automationId), DefaultTimeout, $"element \"{automationId}\"", _guard).ConfigureAwait(false);
 			var window = (await ChildrenAsync(new Node(_application, RootPath)).ConfigureAwait(false)).First();
-			return (await ExtentsAsync(node).ConfigureAwait(false), await ExtentsAsync(window).ConfigureAwait(false));
+			return (await ExtentsAsync(node, CoordWindow).ConfigureAwait(false), await ExtentsAsync(window, CoordWindow).ConfigureAwait(false));
 		}
 
-		/// <summary>Component.GetExtents u koordinatama prozora (1) — na Wayland-u ekranske koordinate nisu poznate.</summary>
-		private Task<Rectangle> ExtentsAsync(Node node)
-			=> Guarded(() => CallAsync(_bus, node.Bus, node.Path, "org.a11y.atspi.Component", "GetExtents", "u", (ref MessageWriter w) => w.WriteUInt32(1),
+		/// <summary>
+		/// Component.GetExtents u koordinatama prozora ili ekrana. Ekranske važe jer Avalonia na Linuxu radi pod XWayland-om
+		/// (X11 zna položaj prozora); pravi Wayland klijent ih ne bi znao.
+		/// </summary>
+		private Task<Rectangle> ExtentsAsync(Node node, uint coordType)
+			=> Guarded(() => CallAsync(_bus, node.Bus, node.Path, "org.a11y.atspi.Component", "GetExtents", "u", (ref MessageWriter w) => w.WriteUInt32(coordType),
 										(m, _) => {
 											var reader = m.GetBodyReader();
 											reader.AlignStruct();
