@@ -92,7 +92,7 @@
     "DeactivationCodeWithLocker": "E2E-ALARM-2"
   },
   "ScreenResolution": {
-    "Width": 1024,
-    "Height": 768
+    "Width": 1280,
+    "Height": 800
   }
 }

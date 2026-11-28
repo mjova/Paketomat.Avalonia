@@ -26,8 +26,8 @@ najduže su klase plaćanja, redova potvrda i neuspele potvrde ostavljanja (mnog
 - com0com parovi: skener COM18 (kiosk) ↔ COM19 (simulator), POS COM20 ↔ COM21; za `SerialControllerTests` i COM22 ↔
   COM23 (bez njega se ti testovi preskaču). Drugi parovi: `TOPPOS_E2E_SCANNER_PORTS`, `TOPPOS_E2E_POS_PORTS`,
   `TOPPOS_E2E_LOCKER_PORTS` (npr. `COM30,COM31`).
-- Otključan desktop; prozor kioska (1024×768 iz šablona) mora stati na ekran — `run-e2e.cmd` proverava
-  (`check-screen.ps1`). Tokom izvršavanja ne dirati miš i tastaturu.
+- Otključan desktop; prozor kioska (1280×800 iz šablona, glavni layout flote) mora stati na ekran —
+  `run-e2e.cmd` proverava (`check-screen.ps1`). Tokom izvršavanja ne dirati miš i tastaturu.
 - Testovi sa pravim mišem (`[RealMouseFact]`, `[RealMouseTheory]`: Home tokom unosa i plaćanja, dug pritisak, promena
   jezika) pomeraju miš.
 - Komande Agenta (`AgentPipeTests`, `RemoteServiceTests`, `AgentRecipientPickupTests`): kiosk prima samo LocalSystem, pa
@@ -90,7 +90,7 @@ U sandbox-u palog testa:
 |---|---|
 | `TOPPOS_E2E=1` | uključuje E2E testove (skripte je postavljaju) |
 | `TOPPOS_E2E_KEEP=1` | čuva sandbox i testova koji su prošli |
-| `TOPPOS_E2E_SCREEN` | veličina prozora kiosk-a `ŠIRINAxVISINA`, a time i layout (flota: `1280x800` Landscape Large, `600x1024` Portrait Small); bez nje 1024×768 iz šablona. Prozor je bez okvira i mora stati u radnu površinu (bez taskbar-a/panela): Windows to proverava `check-screen.ps1`, Linux nema proveru |
+| `TOPPOS_E2E_SCREEN` | veličina prozora kiosk-a `ŠIRINAxVISINA`, a time i layout (flota: `1280x800` Landscape Large, `600x1024` Portrait Small, `1024x768` Landscape Medium); bez nje 1280×800 iz šablona. Prozor je bez okvira i mora stati u radnu površinu (bez taskbar-a/panela): Windows to proverava `check-screen.ps1`, Linux nema proveru |
 | `TOPPOS_E2E_SCANNER_PORTS`, `TOPPOS_E2E_POS_PORTS`, `TOPPOS_E2E_LOCKER_PORTS` | Windows: com0com parovi `kiosk,simulator` |
 | `TOPPOS_E2E_AGENT_CLIENT` | Linux: test klijent za root (podrazumevano `/usr/local/lib/toppos-e2e/agent-client/TopPos.AgentPipe.TestClient`) |
 
