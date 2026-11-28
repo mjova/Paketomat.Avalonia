@@ -158,6 +158,43 @@ namespace TopPos.E2E.Tests.Scenarios
 				Assert.Equal(kiosk.ClientProcessId, ProcessId(status));
 			});
 
+		/// <summary>
+		/// v4: uredno gašenje (Linux SIGTERM, Windows zatvaranje prozora) dok kiosk na startu čeka PenPOS (odgovor kasni 20 s):
+		/// završni upis je uredan. Ranije je SIGTERM pre prijave signala (posle provere uređaja) gasio proces bez završnog upisa.
+		/// Proces izlazi pre zakasnelog odgovora, pa ovo ne pokriva nastavak pokretanja posle gašenja (provere posle čekanja u
+		/// <c>KioskHost</c>); da se gašenje desilo baš tokom pokretanja, pokazuje to što zvuk i prikaz nisu stigli pre izlaska.
+		/// </summary>
+		[SkippableFact]
+		public Task ShutdownWhileStartupWaitsForPenPos_IsClean()
+			=> KioskSession.RunAsync(nameof(ShutdownWhileStartupWaitsForPenPos_IsClean), output, PenPos, async kiosk => {
+				await kiosk.Server.ArmFaultAsync("pin", delayMs: 20000);
+				var mark = kiosk.Log.Mark();
+				JsonNode? atExit = null;
+
+				await kiosk.RestartClientShutDownDuringStartupAsync("ProcessInvoice: sending invoice to", afterExit: () => atExit = ReadStatus(kiosk));
+
+				Assert.NotNull(atExit);
+				Assert.True(CleanShutdown(atExit), $"{StatusFile} posle gašenja tokom pokretanja: CleanShutdown={CleanShutdown(atExit)}");
+				int interrupted = SingleLine(kiosk, mark, "Gašenje tokom pokretanja: pokretanje se prekida.");
+				int cleanShutdown = kiosk.Log.FirstLineAfter(interrupted, "StatusSemaphore: uredno gašenje zabeleženo")
+									?? throw new E2EException("posle gašenja tokom pokretanja nema završnog upisa");
+				int nextStart = kiosk.Log.FirstLineAfter(cleanShutdown, "StatusSemaphore: prethodna sesija je uredno isključena")
+								?? throw new E2EException("sledeći start nije zabeležio uredno gašenje prethodne sesije");
+				// Gašenje je bilo tokom pokretanja: zvuk i prikaz u logu posle oznake su samo iz sledećeg starta.
+				foreach (var step in new[] { "Pokretanje: zvuk u pozadini", "Pokretanje: tema i prikaz" }) {
+					int line = SingleLine(kiosk, mark, step);
+					Assert.True(line > nextStart, $"„{step}“ (red {line}) je iz prekinutog pokretanja (sledeći start od reda {nextStart})");
+				}
+			});
+
+		private static KioskOptions PenPos { get; } = new() {
+			ConfigureClient = c => {
+				var penPos = c["PenPosService"]!;
+				penPos["IsEnabled"] = true;
+				penPos["RequestTimeout"] = 30000;	// duže od kašnjenja odgovora, da se gašenje desi dok pokretanje čeka
+			},
+		};
+
 		private static int SingleLine(KioskSession kiosk, int mark, string text)
 		{
 			Assert.Single(kiosk.Log.LinesAfter(mark, text));

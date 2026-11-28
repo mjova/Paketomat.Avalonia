@@ -45,8 +45,14 @@ namespace TopPos.Kiosk.UI
 		private IDisposable? _audioPlayer;
 		// Neuspela inicijalizacija se završava kroz CompleteShutdown, ali nije uredno gašenje — CleanShutdown ostaje false.
 		private bool _startupFailed;
+		// Pravljenje zvuka u pozadini (LibVLC) tokom pokretanja.
+		private Task<IAudioPlayer>? _audioPlayerCreation;
 		// Gašenje je završeno; samo UI nit.
 		private bool _shutdownCompleted;
+		// v4: gašenje je počelo, odnosno pokretanje je završeno; samo UI nit. Pokretanje čeka uređaje i zvuk van UI niti, a
+		// poruke se za to vreme obrađuju, pa gašenje (SIGTERM, zatvaranje prozora, kraj sesije) može da prođe pre nastavka.
+		private bool _shutdownStarted;
+		private bool _startupCompleted;
 		// Zatvaranje veze sa kontrolerom je počelo; samo UI nit.
 		private LockControllerShutdown? _lockControllerShutdown;
 		// Kanal ka Agentu i njegovo zatvaranje (jedno, i za ugnežđen CompleteShutdown); samo UI nit.
@@ -57,6 +63,14 @@ namespace TopPos.Kiosk.UI
 		{
 			try {
 				await StartCoreAsync();
+			}
+			catch (Exception ex) when (_shutdownStarted) {
+				// v4: greška nastavka posle početka gašenja (npr. tumačenje odgovora uređaja) ne menja ishod: gašenje je uredno i
+				// završava se samo, bez poruke i čekanja od 15 s. Log je posle CompleteShutdown zatvoren, pa ide samo u Debug izlaz.
+				System.Diagnostics.Debug.WriteLine($"Greška pokretanja posle početka gašenja: {ex.GetExceptionMessages()}");
+				if (_audioPlayer == null) {	// preuzet zvuk oslobađa CompleteShutdown
+					ReleaseAudioPlayerWhenCreated();
+				}
 			}
 			catch (Exception ex) {
 				_startupFailed = true;
@@ -113,6 +127,14 @@ namespace TopPos.Kiosk.UI
 			}
 
 			Log.Information("Inicijalizacija.");
+
+			// systemd stop (SIGTERM) i Ctrl+C: uredan izlazak na UI niti, kao kraj Windows sesije u v2. v4: od početka — provere
+			// uređaja (skener i POS do 10 s, PenPOS do 30 s) i pravljenje zvuka čekaju van UI niti, a signal pre prijave bi
+			// ugasio proces bez završnog upisa u status.lock.
+			_shutdownSignal = new ShutdownSignal(signal => Dispatcher.UIThread.Post(() => {
+				Log.Information("Signal {Signal}: gašenje programa.", signal);
+				lifetime.Shutdown(0);
+			}));
 			Log.Information("Folderi: program {Program}, konfiguracija {Configuration}, stanje {State}, logovi {Logs}.",
 							_paths.ProgramDirectory, _paths.ConfigurationDirectory, _paths.StateDirectory, _paths.LogDirectory);
 			if (defaultedConfigSections.Count > 0) {
@@ -170,16 +192,20 @@ namespace TopPos.Kiosk.UI
 			// Zvuk (LibVLC) se pravi u pozadini dok traju provere uređaja: LibVLC pri pokretanju pretražuje plugin-e (na Windows
 			// VM-u bez skraćenog paketa i do 13 s), a UI nit za to vreme ne bi odgovarala. Ne baca izuzetak (bez LibVLC-a: tišina).
 			var audioCreation = System.Diagnostics.Stopwatch.StartNew();
-			var audioPlayerTask = Task.Run(() => {
+			var audioPlayerCreation = Task.Run(() => {
 				var player = PlatformServices.CreateAudioPlayer(_paths.ProgramDirectory, microsoftLogger);
 				audioCreation.Stop();
 				return player;
 			});
+			_audioPlayerCreation = audioPlayerCreation;
 
 			// Skener je podrazumevano u komandnom režimu (ne prima barkodove do AcceptBarcodes).
 			var barcodeScannerClient = new BarcodeScannerClient(appConfiguration.BarcodeScanner, microsoftLogger, CancellationToken.None);
 			using (var ctsCheckScanner = new CancellationTokenSource(TimeSpan.FromSeconds(10))) {
 				bool scannerPresent = await Task.Run(async () => await barcodeScannerClient.CheckPresence(ctsCheckScanner.Token));
+				if (ShutdownDuringStartup()) {
+					return;
+				}
 				if (!scannerPresent) {
 					microsoftLogger.LogError($"Barkod skener nije dostupan na portu {appConfiguration.BarcodeScanner.ComPort.PortName}. Barkod funkcionalnost nece biti na raspolaganju.");
 				}
@@ -202,6 +228,9 @@ namespace TopPos.Kiosk.UI
 					var realPosClient = new PosClient(appConfiguration.PosTerminal, microsoftLogger);
 					using var ctsCheckPos = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 					bool posPresent = await Task.Run(async () => await realPosClient.CheckPresence(ctsCheckPos.Token));
+					if (ShutdownDuringStartup()) {
+						return;
+					}
 					if (!posPresent) {
 						microsoftLogger.LogError($"POS uredjaj trenutno nije dostupan na konfigurisanom portu {appConfiguration.PosTerminal.ComPort.PortName}. POS funkcionalnost ce zavisiti od raspolozivosti uredjaja u datom trenutku.");
 					}
@@ -214,6 +243,9 @@ namespace TopPos.Kiosk.UI
 			if (penPosClient != null) {
 				using var ctsCheckPenPos = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 				var result = await Task.Run(async () => await penPosClient.Initialize(ctsCheckPenPos.Token));
+				if (ShutdownDuringStartup()) {
+					return;
+				}
 				if (result == ProcessorResultCode.PinOK) {
 					appConfiguration.General.IsPenPOSDeviceAvailable = true;
 					microsoftLogger.LogInformation("PenPOS uredjaj inicijalizovan.");
@@ -231,7 +263,10 @@ namespace TopPos.Kiosk.UI
 
 			// Trajanje koraka pokretanja ide u log (posle zvuka sve je na UI niti, a prozor tada ne odgovara).
 			var startupStep = System.Diagnostics.Stopwatch.StartNew();
-			var audioPlayer = await audioPlayerTask;
+			var audioPlayer = await audioPlayerCreation;
+			if (ShutdownDuringStartup()) {
+				return;
+			}
 			_audioPlayer = audioPlayer as IDisposable;
 			microsoftLogger.LogInformation("Pokretanje: zvuk u pozadini {Milliseconds} ms, čekanje na njega {Waited} ms",
 										   audioCreation.ElapsedMilliseconds, startupStep.ElapsedMilliseconds);
@@ -248,12 +283,6 @@ namespace TopPos.Kiosk.UI
 			window.Attach(_viewModel, appConfiguration.ScreenResolution);
 			microsoftLogger.LogInformation("Pokretanje: tema i prikaz (UI nit) {Milliseconds} ms", startupStep.ElapsedMilliseconds);
 			startupStep.Restart();
-
-			// systemd stop (SIGTERM) i Ctrl+C: uredan izlazak na UI niti, kao kraj Windows sesije u v2.
-			_shutdownSignal = new ShutdownSignal(signal => Dispatcher.UIThread.Post(() => {
-				_logger?.LogInformation("Signal {Signal}: gašenje programa.", signal);
-				lifetime.Shutdown(0);
-			}));
 
 			// Workflow je ožičen na izvor statusa — kanal ka Agentu može da se otvori; spremnost se objavljuje posle njega.
 			// Komande Agenta koje menjaju stanje kioska prolaze kroz istog vlasnika kioska (koordinator) kao lokalni ulazi.
@@ -287,6 +316,29 @@ namespace TopPos.Kiosk.UI
 
 			statusSource.SetLifecycle(Agent.Contracts.KioskLifecycles.Ready);
 			microsoftLogger.LogInformation("Pokretanje: kanal ka Agentu (UI nit) {Milliseconds} ms", startupStep.ElapsedMilliseconds);
+			_startupCompleted = true;
+		}
+
+		/// <summary>
+		/// v4: gašenje je prošlo dok je pokretanje čekalo van UI niti — pokretanje se prekida: bez ViewModel-a, provere vrata i
+		/// kanala ka Agentu, a status ostaje ShuttingDown (inače bi nastavak pokrenuo kiosk posle završnog upisa i vratio Ready).
+		/// Zvuk koji se još pravi se oslobađa kad nastane. v2 je uređaje proveravao blokirajući UI nit, pa gašenje nije moglo da
+		/// uđe između.
+		/// </summary>
+		private bool ShutdownDuringStartup()
+		{
+			if (!_shutdownStarted) {
+				return false;
+			}
+			ReleaseAudioPlayerWhenCreated();
+			return true;
+		}
+
+		/// <summary>Zvuk napravljen u pozadini posle prekida pokretanja se oslobađa kad nastane (LibVLC).</summary>
+		private void ReleaseAudioPlayerWhenCreated()
+		{
+			_ = _audioPlayerCreation?.ContinueWith(created => (created.Result as IDisposable)?.Dispose(), CancellationToken.None,
+												   TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
 		}
 
 		/// <summary>
@@ -376,6 +428,10 @@ namespace TopPos.Kiosk.UI
 			if (_shutdownCompleted) {
 				return;
 			}
+			if (!_shutdownStarted && !_startupCompleted && !_startupFailed) {
+				_logger?.LogInformation("Gašenje tokom pokretanja: pokretanje se prekida.");
+			}
+			_shutdownStarted = true;
 
 			// Prvo gašenje u status (Agent ga dobija pre prekida veze), pa zatvaranje kanala.
 			_statusSource?.SetLifecycle(Agent.Contracts.KioskLifecycles.ShuttingDown);

@@ -500,18 +500,71 @@ namespace TopPos.E2E.Tests.Infrastructure
 			else {
 				CloseClientWindow();
 			}
-			try {
-				using var cts = new CancellationTokenSource(__exitTimeout);
-				await old.WaitForExitAsync(cts.Token).ConfigureAwait(false);
-			}
-			catch (OperationCanceledException) {
-				throw new E2EException($"Klijent (pid {old.Id}) nije izašao za {__exitTimeout.TotalSeconds:0} s posle {(hard ? "Kill-a" : "zahteva za gašenje")}.");
-			}
+			await WaitForClientExitAsync(old, hard ? "Kill-a" : "zahteva za gašenje").ConfigureAwait(false);
 			Ui.Dispose();
-			_processes.RemoveAll(p => ReferenceEquals(p.Process, old));
-			old.Dispose();
 			afterExit?.Invoke();
 			await StartClientAsync().ConfigureAwait(false);
+		}
+
+		/// <summary>
+		/// v4: restart u kome se novi proces uredno gasi tokom pokretanja — čim u log upiše <paramref name="startupLine"/> (npr.
+		/// početak čekanja na uređaj), pre početne stranice. Posle njegovog izlaska (<paramref name="afterExit"/>) klijent se
+		/// pokreće ponovo i normalno, da opšte provere posle scenarija nađu kiosk na Start-u.
+		/// </summary>
+		public async Task RestartClientShutDownDuringStartupAsync(string startupLine, Action? afterExit = null)
+		{
+			var old = _client ?? throw new E2EException("Klijent nije pokrenut.");
+			Trace($"restart klijenta sa gašenjem tokom pokretanja, pid {old.Id}");
+			CloseClientWindow();
+			await WaitForClientExitAsync(old, "zahteva za gašenje").ConfigureAwait(false);
+			Ui.Dispose();
+
+			int logMark = Log.Mark();
+			var interrupted = StartClientProcess();
+			int interruptedId = interrupted.Id;	// posle izlaska proces je oslobođen
+			await this.WaitForLogLineAsync(startupLine, logMark, __clientStartTimeout).ConfigureAwait(false);
+			Trace($"klijent (pid {interruptedId}) u pokretanju: „{startupLine}“ — uredno gašenje");
+			await CloseDuringStartupAsync(interrupted).ConfigureAwait(false);
+			await WaitForClientExitAsync(interrupted, "zahteva za gašenje tokom pokretanja").ConfigureAwait(false);
+			Trace($"klijent (pid {interruptedId}) izašao tokom pokretanja");
+			afterExit?.Invoke();
+			await StartClientAsync().ConfigureAwait(false);
+		}
+
+		/// <summary>Uredno gašenje dok se klijent pokreće: Windows čeka glavni prozor (nastaje pre pokretanja kioska), Linux SIGTERM.</summary>
+		private async Task CloseDuringStartupAsync(Process client)
+		{
+			if (!OperatingSystem.IsWindows()) {
+				Terminate(client);
+				return;
+			}
+			var deadline = DateTime.UtcNow + __clientStartTimeout;
+			while (true) {
+				client.Refresh();
+				if (client.CloseMainWindow()) {
+					return;
+				}
+				if (client.HasExited || DateTime.UtcNow > deadline) {
+					throw new E2EException($"Klijent (pid {client.Id}) nema glavni prozor za zatvaranje tokom pokretanja.");
+				}
+				await Task.Delay(100).ConfigureAwait(false);
+			}
+		}
+
+		private async Task WaitForClientExitAsync(Process client, string after)
+		{
+			try {
+				using var cts = new CancellationTokenSource(__exitTimeout);
+				await client.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+			}
+			catch (OperationCanceledException) {
+				throw new E2EException($"Klijent (pid {client.Id}) nije izašao za {__exitTimeout.TotalSeconds:0} s posle {after}.");
+			}
+			_processes.RemoveAll(p => ReferenceEquals(p.Process, client));
+			client.Dispose();
+			if (ReferenceEquals(_client, client)) {
+				_client = null;
+			}
 		}
 
 		/// <summary>
@@ -540,12 +593,7 @@ namespace TopPos.E2E.Tests.Infrastructure
 				await AtSpiKioskUi.EnableAccessibilityAsync(Trace).ConfigureAwait(false);
 			}
 #endif
-			_client = Process.Start(new ProcessStartInfo(Executable(ClientDirectory, KioskProcess)) {
-				WorkingDirectory = ClientDirectory,
-				UseShellExecute = false,
-			}) ?? throw new E2EException($"Pokretanje {KioskProcess} nije uspelo");
-			_processes.Add((_client, KioskProcess));
-			Trace($"klijent pokrenut (pid {_client.Id})");
+			_client = StartClientProcess();
 			Ui = await KioskUi.AttachAsync(_client, __clientStartTimeout, EnsureClientAlive, Trace).ConfigureAwait(false);
 			if (outOfOrder) {
 				await this.WaitForLogLineAsync("Paketomat je u funkciji = [False]", logMark, __clientStartTimeout).ConfigureAwait(false);
@@ -564,6 +612,18 @@ namespace TopPos.E2E.Tests.Infrastructure
 			foreach (var line in Log.LinesAfter(logMark, "Pokretanje: ")) {
 				Trace($"kiosk: {line[(line.IndexOf("Pokretanje", StringComparison.Ordinal))..].TrimEnd(' ', '{', '}')}");
 			}
+		}
+
+		/// <summary>Proces klijenta iz sandbox-a; postaje tekući klijent (<see cref="EnsureClientAlive"/>, gašenje posle testa).</summary>
+		private Process StartClientProcess()
+		{
+			_client = Process.Start(new ProcessStartInfo(Executable(ClientDirectory, KioskProcess)) {
+				WorkingDirectory = ClientDirectory,
+				UseShellExecute = false,
+			}) ?? throw new E2EException($"Pokretanje {KioskProcess} nije uspelo");
+			_processes.Add((_client, KioskProcess));
+			Trace($"klijent pokrenut (pid {_client.Id})");
+			return _client;
 		}
 
 		/// <summary>Program klijenta u sandbox-u (npr. za drugu instancu).</summary>
