@@ -145,7 +145,9 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [x] Gašenje preko SIGTERM sa završnim upisom (systemd na uređaju — F0b)
 - [ ] Kiosk sesija: distribucija (Ubuntu 24.04 LTS ili Debian 12), `cage` (Wayland) ili X11, autologin, rotacija za
       portrait (prikaz **i** touch koordinate), bez screensaver-a, zaključano bez izlaza na desktop
-- [ ] Daljinska podrška na Linux uređaju (šta menja RDP/AnyDesk)
+- [ ] Daljinska podrška na Linux uređaju (šta menja RDP/AnyDesk), bez desktopa: RustDesk pod `cage`-om, ako ne prođe
+      `wayvnc` kroz SSH tunel ili VPN (plan Linux agenta, odluke 24.11.2026); proba sa instalacijom sa ISO-a
+      (`deploy/linux/iso`) kod operatera, uz prijavu na portal
 - [~] Jedan serijski kontroler i jedan TCP kontroler (NCU16L/24L) na Linuxu — TCP (NCU24L sim) da; serijski — F0b
 - [~] Pravi POS i PenPOS/ESIR ako su dostupni, inače simulatori — simulatori da (svi POS scenariji); pravi — F0b
 - [x] Build i testovi u CI na Linuxu i Windows-u od prvog dana; verzija Avalonia i backend-a fiksirana
@@ -196,11 +198,12 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [-] Configurator (stavka 10) — ne prenosi se (odluka 28.11.2026): na Linux paketomatu kiosk je jedina GUI aplikacija,
       konfiguraciju menja portal. Alati za Linux posle kioska. Technician na kraju (seli se u Locker Station Services)
 
-### F4 — Testovi (3–4 nedelje)
-- [ ] Odvojeno: čisti testovi, platformski IPC, stvarna kiosk sesija
-- [ ] E2E: Avalonia Headless za UI logiku + AT-SPI ili sopstveni hook za pravu sesiju; `AutomationId` se prenosi
-- [ ] Testovi gašenja preko SIGTERM
-- [ ] POS simulator: com0com → `socat` virtuelni serijski par
+### F4 — Testovi (3–4 nedelje) — urađeno 28.11.2026, pun E2E prošao na Windows-u i Debianu (sekcija 13)
+- [x] Odvojeno: čisti testovi, platformski IPC, stvarna kiosk sesija
+- [x] E2E: Avalonia Headless za UI logiku + AT-SPI ili sopstveni hook za pravu sesiju; `AutomationId` se prenosi;
+      pravi pritisak na Linuxu kao dodir virtuelnog touchscreen-a (uinput)
+- [x] Testovi gašenja preko SIGTERM, i tokom pokretanja dok kiosk čeka uređaje
+- [x] POS simulator: com0com → pty par simulatora (`PtySerialPair`), umesto `socat`
 
 ### F5 — Isporuka i operativa (3–4 nedelje)
 - [ ] Samostalan `linux-x64` build, `.deb` ili tarball, systemd servis, korisnik programa
@@ -208,6 +211,11 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       dogovor sa Agent/server stranom za mešanu flotu
 - [ ] Nadogradnja i vraćanje (ekvivalent `LockerStation.snapshot`) koje čuva redove potvrda i stanje
 - [ ] Logovanje (Serilog putanje, Seq)
+- [ ] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a
+      iz flote i stanje „konfiguracija nije spremna“ bez restart petlje; oznaka izdanja najviše 32 znaka; čišćenje
+      starih izdanja ne briše izdanje iz snimka agenta (zajednička brava sa `install.sh`); provera zauzetosti i zabrana
+      novih sesija u jednom koraku pre `systemctl stop` (ugovor pipe komandi); potrošnja CPU u praznom hodu na
+      pravom hardveru (na VM-u ~60 % jezgra, llvmpipe)
 
 ### F6 — Pilot (2–3 nedelje)
 - [ ] Sva četiri tipa kontrolera, POS, PenPOS/ESIR, barkod, gašenje, nestanak struje
@@ -465,5 +473,52 @@ E2E krugove. Ubrzalo je to što su razlike među v2 layoutima male (prenela su i
 | F3 UI + alati | 2–3 | ~0,3 (stvarno) | alati se ne prenose; alati za Linux posle kioska, nisu u proceni |
 | Ostale faze | bez promene | bez promene | |
 | **Ukupno do Linux produkcije** | **~7,5–12** | **~6–9** | samo radni napor, bez čekanja |
+
+Kalendarski rok i dalje određuju hardver (F0b), ServiceAgent za Linux i pilot.
+
+## 13. Ishod F4 (28.11.2026)
+
+F4 = testovi koji su nedostajali posle F0–F3. Većina stavki iz plana urađena je usput (čisti testovi, platformski IPC,
+UIA i AT-SPI, SIGTERM, pty umesto `socat`); F4 je dodao ono što je ostalo. Plan po koracima i dokazi: `tasks/todo.md` (F4).
+**Pun E2E prošao na oba VM-a** (28.11.2026, `ad89cff`, 1280×800): Windows 188/188 (2 preskočena, F7; 1 h 32 min),
+Debian 188/188 (2 preskočena, F7; 1 h 20 min) — na Linuxu više nijedan test ne preskače pravi pritisak (ranije 12–14).
+
+### Urađeno
+
+| Korak | Commit | Šta |
+|---|---|---|
+| Šablon E2E | `8b8ab4a` | klijent 1280×800 (glavni layout flote); `TOPPOS_E2E_SCREEN` ostaje za 600×1024 i 1024×768 |
+| 1. Testovi iz v2 | `e853577` | `DepositDecisionViewModelTests` (v2 `a12b8dd`), `BarcodeScanTrackerTests` (v2 `06a754f`) |
+| 2. Glavni prozor u UI testu | `e853577` | pravi `MainWindowViewModel` × 6 layouta × 8 brendova: layout, početna stranica, kontakt brenda vidljiv i ceo; našao kontakt koji ne staje na 800×600 (LandscapeSmall, ispravljeno) |
+| 3. Gašenje tokom pokretanja | `69572f2` | SIGTERM prijavljen od početka; pokretanje se prekida posle svakog čekanja na uređaje i zvuk; E2E dok kiosk čeka PenPOS |
+| 4. Pravi pritisak na Linuxu | `ad89cff` | virtuelni touchscreen preko `/dev/uinput` (`tools/install-e2e-touch.sh`), dodir u centar elementa po AT-SPI koordinatama |
+
+Testovi: UI (Avalonia Headless) 1866 na Windows-u i Linuxu (F3: 1817); jezgro Linux 973 (10 preskočeno). UI testovi
+sada vraćaju dispečer i čekaju pozadinski posao ViewModel-a (inače je pozadinska nit dirala dispečer sledećeg testa).
+Codex pregled: koraci 1–5.
+
+### Odstupanja od plana
+
+- **Pravi pritisak na Linuxu je dodir, ne miš** (odluka 28.11.2026): bliže touchscreen-u paketomata; traži jednom
+  `sudo tools/install-e2e-touch.sh` na VM-u i jedan ekran na (0,0).
+- **Test gašenja tokom pokretanja** pokriva čekanje na PenPOS (najduže, do 30 s); čekanje skenera, POS-a i zvuka ima
+  istu proveru, ali bez posebnog E2E-a.
+
+### Otvoreno
+
+- Windows: proces izlazi 4–8 s posle završnog upisa, bez loga između (postojalo i pre F4; com0com, nit u prvom planu ili
+  LibVLC) — F7.
+- Pravi touch na ciljnom uređaju (kratak i dug pritisak, rotacija dodira za 600×1024) — F0b.
+- Zahtevi Linux agenta (F5): izlazni kod `ShutdownApplication` za systemd i ostalo iz sekcije 6 (F5).
+
+### Tempo i procena
+
+F4 je urađen za **oko jedan radni dan** (28.11.2026), uključujući dva puna E2E kruga.
+
+| Deo | Posle F3 | Posle F4 | Zašto |
+|---|---|---|---|
+| F4 testovi | 1–2 | ~0,2 (stvarno) | većina urađena usput u F0–F3 |
+| Ostale faze | bez promene | bez promene | F5 dobija manje zahteve Linux agenta |
+| **Ukupno do Linux produkcije** | **~6–9** | **~4,5–7** | samo radni napor, bez čekanja |
 
 Kalendarski rok i dalje određuju hardver (F0b), ServiceAgent za Linux i pilot.
