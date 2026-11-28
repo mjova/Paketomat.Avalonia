@@ -185,9 +185,11 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - Pun E2E na kraju F2 (`5ac9e52`, 27.11.2026): Windows 177/177 (2 preskočena, F7; 2 h 9 min), Debian 163 prošlo,
   0 palo, 14 preskočeno (12 pravi miš, 2 F7; 1 h 17 min).
 
-### F3 — UI (5–7 nedelja kiosk + 2–3 nedelje alati)
+### F3 — UI (5–7 nedelja kiosk + 2–3 nedelje alati) — urađeno 27–28.11.2026, pun E2E na ekranima flote (sekcija 12)
 - [x] Sve stranice × 6 layouta, svi brendovi (`cd1f219`, `1051e47`, `6b9f644`, `19fdb4a`); pun E2E na `6b9f644`
-      (28.11.2026): Windows 177/177 (2 preskočena, F7), Debian 163 prošlo, 0 palo, 14 preskočeno
+      (28.11.2026, 1024×768): Windows 177/177 (2 preskočena, F7), Debian 163 prošlo, 0 palo, 14 preskočeno
+- [x] Pun E2E na ekranima flote (`9d0f539`, 28.11.2026, `TOPPOS_E2E_SCREEN`): 1280×800 i 600×1024 — Windows 187/187
+      (2 preskočena, F7), Debian 173 prošlo, 0 palo, 14 preskočeno, na obe rezolucije
 - [-] LockerSimulator, ServerSimulator sa GUI-jem — ne prenose se (odluka 28.11.2026): razvoj je na Windows-u, kiosk u
       Linux VM-u se povezuje na v2 GUI simulatore (server, NCU24L preko mreže); serijski uređaji na Linuxu preko v4
       simulatora bez GUI-ja (pty)
@@ -407,5 +409,61 @@ VM-a, servisna sesija van funkcije i Codex pregled svakog koraka.
 | F2 platforma + Agent | 1–2 | ~0,4 (stvarno) | transport na oba sistema, test klijent i E2E za dva radna dana; Linux Agent nije u proceni |
 | Ostale faze | bez promene | bez promene | F1 i F2 ne daju nov podatak za UI, isporuku i pilot |
 | **Ukupno do Linux produkcije** | **~9–14** | **~7,5–12** | samo radni napor, bez čekanja |
+
+Kalendarski rok i dalje određuju hardver (F0b), ServiceAgent za Linux i pilot.
+
+## 12. Ishod F3 (28.11.2026)
+
+F3 = kiosk u svih 6 layouta v2 i svih 8 brendova, 1:1 kao v2 (odluka korisnika 27.11.2026: za svaki v2 layout jedan
+`.axaml`, izbor po veličini prozora kao v2, spajanje tek posle F7). Plan po koracima i dokazi: `tasks/todo.md` (F3).
+**Pun E2E na rezolucijama flote prošao na oba VM-a** (28.11.2026, `9d0f539`): 1280×800 i 600×1024 — Windows 187/187
+(2 preskočena, F7; 1 h 33 min i 1 h 38 min), Debian 173 prošlo, 0 palo, 14 preskočeno (12 pravi miš, 2 F7; 1 h 19 min).
+Pre toga na `6b9f644` (1024×768): Windows 177/177, Debian 163/0/14. U tragu svakog testa sa kiosk-om je veličina prozora.
+
+### Urađeno
+
+| Korak | Commit | Šta |
+|---|---|---|
+| 1–2. Izbor layouta, glavni prozor | `cd1f219` | `ScreenLayout.FromSize` (pravila v2), `LayoutContent`; glavni prozor u 6 layouta, DEBUG rotacija |
+| 3–4. Stranice u svim layoutima | `1051e47`, `6b9f644` | 18 stranica, 102 layouta iz v2; tekst staje na 1280×800, 1024×768 i 600×1024 uz font Inter |
+| 5. Brendovi | `19fdb4a` | sve stranice u 8 brendova bez grešaka povezivanja; tekstovi i logo brenda |
+| Čekanje na Windows-u | `2026f41`, `86b2bda` | `new LibVLC` na UI niti 11,5–13,5 s u VM-u → samo plugin-i za mp3, plejer u pozadini; do početne stranice 19,7 → 8,0 s, pun krug 2 h 14 min → ~1 h 35 min |
+| 6. E2E na ekranima flote | `9d0f539` | `TOPPOS_E2E_SCREEN=ŠIRINAxVISINA`; Windows `check-screen.ps1` je poštuje |
+
+Testovi: UI (Avalonia Headless) 1817 na Windows-u i Linuxu (F2: 43) — svaka stranica u svakom layoutu i brendu, tekst
+na ekranima flote (sr/en), bez grešaka povezivanja; jezgro Linux 963 (10 preskočeno). Codex pregled: koraci 1–5 i
+ispravka LibVLC-a.
+
+### Odstupanja od plana
+
+- **Alati se ne prenose.** LockerSimulator i ServerSimulator sa GUI-jem (odluka 28.11.2026): razvoj je na Windows-u,
+  kiosk u Linux VM-u se povezuje na v2 GUI simulatore preko mreže, serijski uređaji na Linuxu preko v4 simulatora bez
+  GUI-ja (pty). Configurator (odluka 28.11.2026): na Linux paketomatu kiosk je jedina GUI aplikacija, konfiguraciju menja
+  portal. Alati za Linux posle kioska; Technician na kraju (seli se u Locker Station Services).
+- **Pregled flote suzio proveru** (ServiceAgent baza, 28.11.2026, 458 aktivnih): brendovi Posta 265, DailyExpress 113,
+  TopPos 79 (ostalih 5 se ne koristi); 1280×800 447 (97,6%), 600×1024 uspravno 5 (DailyExpress), 1024×768 1, 1920×1080
+  1; skaliranje svuda 1. Pun E2E je zato pušten na 1280×800 i 600×1024; svi layouti i brendovi su u UI testovima.
+- **Razlike od v2** (odluke korisnika, idu u paket za v2): Start ima „Ostavi paket“ u svim layoutima, CourierPickupPrompt
+  bez `ShowGridLines`; font Inter (širi od Segoe UI) uz ispravke layouta gde tekst nije stajao na 600×1024.
+
+### Otvoreno
+
+- Test kontakta u podnožju po brendu — traži `MainWindowViewModel` u UI testu (F4).
+- Gašenje dok kiosk na startu čeka uređaje ili zvuk (odloženo iz F2 koraka 5).
+- Korisnik: brendovi koji se ne koriste (CityExpress, EuroExpress, Ananas, MNM, XExpress) — ostaju ili se uklanjaju;
+  paketomat RSBG-DE-XP000217 javlja 1024×768 (proveriti); CityExpress naslov „Napomena“ slabo vidljiv (boje iz v2).
+- E2E šablon klijenta je i dalje 1024×768; glavni layout flote (1280×800) traži `TOPPOS_E2E_SCREEN` ili veći ekran VM-a.
+- Linux ServiceAgent rezoluciju još ne javlja (za izveštaj portala, kad flota pređe na Linux).
+
+### Tempo i procena
+
+F3 je urađen za **oko jedan i po radni dan** (27.11.2026 uveče – 28.11.2026), od čega je velik deo bio čekanje na pune
+E2E krugove. Ubrzalo je to što su razlike među v2 layoutima male (prenela su ih 4 agenta paralelno) i što alati otpadaju.
+
+| Deo | Posle F1 i F2 | Posle F3 | Zašto |
+|---|---|---|---|
+| F3 UI + alati | 2–3 | ~0,3 (stvarno) | alati se ne prenose; alati za Linux posle kioska, nisu u proceni |
+| Ostale faze | bez promene | bez promene | |
+| **Ukupno do Linux produkcije** | **~7,5–12** | **~6–9** | samo radni napor, bez čekanja |
 
 Kalendarski rok i dalje određuju hardver (F0b), ServiceAgent za Linux i pilot.
