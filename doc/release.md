@@ -73,5 +73,6 @@ privremenom folderu i u `Installer\` se objavljuju tek kad su svi provereni; neu
 - `install.sh` nije transakcioni: jedinica i konfiguracija (`--config`) se zamenjuju pre `current`; ako aktivacija
   padne, staro izdanje radi sa novom jedinicom. Agentov snimak pre nadogradnje to vraća (4c); ručno: ponoviti instalaciju.
 - Uklanjanje omotača (`apt-get remove toppos-kiosk`) ostavlja kiosk uključen, a `apt autoremove` posle toga može da
-  ukloni zavisnosti (cage, seatd); ne uklanjati paket dok deinstalacija nije dogovorena sa Agentom.
+  ukloni zavisnosti (cage, seatd); ne uklanjati paket dok deinstalacija nije dogovorena sa Agentom. Predlog Agenta: postinst označi
+  pakete iz `paketi.txt` kao ručno instalirane (`apt-mark manual`) — prvo proveriti da `apt-mark` sme iz postinst-a.
 - `linux-arm64` (`--arch arm64`): alat ga podržava, skripta pravi samo `amd64`.
