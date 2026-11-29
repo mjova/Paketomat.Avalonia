@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+  Paket izdanja (deploy/build-release.ps1): .deb kiosk-a za Linux (bez dpkg-a i WSL-a; deo za .deb prenet iz ServiceAgent
+  Paketomat.DebPackager) i potpisan ZIP za server (release-info.json + release-info.sig, kao ServiceAgent
+  generate-release-info.ps1). Ne ide u instaler.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TopPos.Release.Tests" />
+  </ItemGroup>
+
+</Project>

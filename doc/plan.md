@@ -206,9 +206,10 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [x] POS simulator: com0com → pty par simulatora (`PtySerialPair`), umesto `socat`
 
 ### F5 — Isporuka i operativa (3–4 nedelje)
-- [ ] Samostalan `linux-x64` build, `.deb` ili tarball, systemd servis, korisnik programa
-- [ ] Potpis i manifest izdanja sa oznakom OS-a i arhitekture (`InnoSetup/generate-release-info.ps1:87`,`:103`) —
-      dogovor sa Agent/server stranom za mešanu flotu
+- [x] Samostalan `linux-x64` build, `.deb` (omotač izdanja, `postinst` → `install.sh --deb`) i tarball, systemd servis,
+      korisnik programa; izdanje za Windows i Linux jednom skriptom na Windows-u (`deploy/build-release.ps1`, `doc/release.md`)
+- [x] Potpis i manifest izdanja sa oznakom OS-a (`platform`, `install.type`; potpisan manifest kao ServiceAgent) —
+      dogovor sa Agentom 29.11.2026 (4c: server prima linux paketomat, `apt-get install --reinstall ./…deb`); `arch` još ne
 - [ ] Nadogradnja i vraćanje (ekvivalent `LockerStation.snapshot`) koje čuva redove potvrda i stanje
 - [ ] Logovanje (Serilog putanje, Seq)
 - [ ] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a

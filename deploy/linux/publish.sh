@@ -2,17 +2,20 @@
 # Paket kioska za Linux (doc/deploy-linux.md): Release, self-contained, bez trimovanja (Avalonia i Serilog konfiguracija
 # koriste refleksiju). Ishod: artifacts/toppos-kiosk-<verzija>-<rid>.tar.gz sa programom i fajlovima za instalaciju.
 # Konfiguracija mašine (app-configuration.json) ne ulazi u paket — daje se instalaciji (install.sh --config).
-# Upotreba: deploy/linux/publish.sh [--rid linux-x64|linux-arm64] [--version 4.0.0]
+# Upotreba: deploy/linux/publish.sh [--rid linux-x64|linux-arm64] [--version 4.0.0 | --release 4.0.3]
+# --release: izdanje (deploy/build-release.ps1) — oznaka je tačno ta verzija (paketomat.ver), bez vremena i commit-a.
 # Radi i iz Git Bash-a na Windows-u (prava izvršavanja postavlja install.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 rid=linux-x64
 version=
+release=
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--rid) rid="$2"; shift 2 ;;
 		--version) version="$2"; shift 2 ;;
+		--release) release="$2"; shift 2 ;;
 		*) echo "Nepoznat argument: $1" >&2; exit 2 ;;
 	esac
 done
@@ -37,13 +40,20 @@ if [ -n "$(git status --porcelain)" ]; then
 	dirty=-dirty
 fi
 label="${version:-dev}-$(date -u +%Y%m%d%H%M)-$hash$dirty"
+if [ -n "$release" ]; then
+	if [ -n "$version" ]; then
+		echo "--version i --release se ne zadaju zajedno." >&2
+		exit 2
+	fi
+	label=$release
+fi
 if [ ${#label} -gt $max_label ]; then
-	echo "Oznaka izdanja $label ima ${#label} znakova (najviše $max_label): kraća --version." >&2
+	echo "Oznaka izdanja $label ima ${#label} znakova (najviše $max_label): kraća verzija." >&2
 	exit 2
 fi
 # Ime foldera izdanja i red u spisku snimaka Agenta (install.sh proverava isto).
 if ! [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]]; then
-	echo "Oznaka izdanja $label sme da ima samo [A-Za-z0-9._-]: druga --version." >&2
+	echo "Oznaka izdanja $label sme da ima samo [A-Za-z0-9._-]: druga verzija." >&2
 	exit 2
 fi
 

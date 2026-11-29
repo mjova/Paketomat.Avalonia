@@ -1,0 +1,77 @@
+# Izdanje kiosk-a (Windows i Linux)
+
+Izdanje se pravi na Windows-u, jednom skriptom za obe platforme (F5, odluke korisnika 29.11.2026). To je naslednik v2
+`InnoSetup\increment-version-and-build.ps1`:
+
+```
+.\deploy\build-release.ps1                  # patch: 4.0.3 → 4.0.4
+.\deploy\build-release.ps1 -Increment minor # ili major; none = ista verzija, samo ako još nije izdata
+```
+
+Potrebno na mašini: .NET SDK, Git for Windows (Git Bash za `publish.sh`), Inno Setup 6 (`ISCC.exe`) i privatni ključ
+paketomata `r:\TopPos\paketomat\paketomat-signing.key` (isti kao za v2; bez ključa izdanja nema). `openssl` nije
+potreban: potpisuje `tools/TopPos.Release` (.NET RSA, isti RSA-SHA256 PKCS#1 v1.5 kao `openssl dgst -sha256 -sign`).
+
+## Šta nastaje (`Installer\`, van git-a)
+
+| Fajl | Za |
+|---|---|
+| `yyyyMMdd_Paketomat_Setup_<ver>_windows.zip` | portal: `Paketomat_Setup_<ver>.exe` (InnoSetup) + `release-info.json` + `release-info.sig` |
+| `yyyyMMdd_Paketomat_Setup_<ver>_linux.zip` | portal: `toppos-kiosk_<ver>_amd64.deb` + `release-info.json` + `release-info.sig` |
+| `deb\toppos-kiosk_<ver>_amd64.deb` | ručna instalacija: `sudo apt-get install ./toppos-kiosk_<ver>_amd64.deb` |
+
+Posle uspešnog izdanja skripta upisuje novu verziju u `deploy/paketomat.ver`, dodaje red u `deploy/release-history.txt`
+(datum, verzija, commit; prethodni red određuje spisak promena u manifestu) i pravi lokalni tag `v<ver>` (samo bez
+neupisanih izmena). Commit i `git push --tags` radi korisnik. Zvanično izdanje uvek pravi obe platforme. Proba bez
+menjanja verzije (izlaz u `Installer\proba\`, sme i jedna platforma):
+`-Version 4.0.0-proba -KeyPath <test.key> -PublicKeyPath <test.pub> [-SkipWindows | -SkipLinux]`.
+
+## Verzija
+
+`deploy/paketomat.ver` (`X.Y.Z`, počinje sa 4.0.0). Oznaka izdanja je **tačno ta verzija**: na Linuxu ime foldera
+`/opt/toppos-kiosk/releases/<ver>`, na obe platforme sadržaj `paketomat.ver` uz program, verzija u inventaru Agenta i
+`version` u manifestu (server ih poredi kao tekst, najviše 32 znaka). Razvojni paket (`publish.sh` bez `--release`)
+zadržava oznaku `dev-<vreme>-<commit>[-dirty]` i ne ide na portal.
+
+## Paket za portal (potpisan manifest)
+
+Oblik „potpisan manifest“ ServiceAgent-a (njegov doc „Verifikacija instalacionih paketa“, generator
+`installer/generate-release-info.ps1`): ravan ZIP sa instalerom, `release-info.json` (UTF-8 bez BOM-a: `product`
+`Paketomat`, `version`, `createdAt`, `gitCommit`, `gitBranch`, `changes`, `installer` sa SHA256 i starim potpisom
+instalera, `platform` `windows`/`linux`, `files`, `install.type` `exe`/`deb`) i `release-info.sig` (binarni RSA-SHA256
+nad `"Paketomat package manifest v1\n"` + tačni bajtovi manifesta). Svaki ZIP skripta na kraju proverava javnim
+ključem `deploy/paketomat-signing.pub` po pravilima servera i agenta (`TopPos.Release verify`).
+
+## Linux: `.deb` omotač
+
+`toppos-kiosk_<ver>_amd64.deb` nosi izdanje iz `publish.sh --release` u `/usr/lib/toppos-kiosk/paket/`; `postinst`
+ga instalira sa `install.sh --deb` (releases/current, brava, čišćenje — `doc/deploy-linux.md`). Zato dpkg ne briše
+stara izdanja (vraćanje promenom linka, snimci Agenta), a zavisnosti (`paketi.txt` + `libicu76 | libicu74 | libicu72`)
+rešava apt iz `Depends`. `install.sh --deb` ne zove apt-get i ne gasi ni ne pokreće servis. Uklanjanje paketa briše
+samo `/usr/lib/toppos-kiosk/paket/`; izdanja, konfiguracija i jedinica ostaju (deinstalacija je poseban dogovor).
+
+Agent (faza 4c, dogovor 29.11.2026): provera ZIP-a → snimak → ShutdownApplication + `systemctl stop` →
+`apt-get install -y --reinstall ./toppos-kiosk_<ver>_amd64.deb` (bez Agentove brave: install.sh je uzima sam) →
+`systemctl start` i potvrda novog PID-a; `current/paketomat.ver` = verzija iz manifesta.
+
+## Windows: InnoSetup (osnovni)
+
+`deploy/windows/Paketomat.iss`: self-contained win-x64, `C:\LockerStationV4`, nov AppId (ne dira v2 instalaciju),
+`PrivilegesRequired=lowest`, tiha instalacija `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` kao v2. Kiosk koji radi se
+zatvara (Restart Manager) i ne pokreće se ponovo. Konfiguracija mašine se ne isporučuje (bez nje kiosk čeka
+podešavanje). Prelaz sa v2 (Migrator, `C:\LockerStation`, profil v4 u Windows Agentu, pokretanje) je F7.
+
+Već izdata verzija (u `release-history.txt`) se ne gradi ponovo: isti commit kasnije daje drugačije binarne fajlove
+(datum u `AssemblyVersion`), a uređaj sa tom verzijom bi drugi sadržaj odbio ili pogrešno prijavio. Paketi nastaju u
+privremenom folderu i u `Installer\` se objavljuju tek kad su svi provereni; neuspeh ne dira raniji komplet.
+
+## Otvoreno
+
+- Server danas prima samo Windows paketomat, a Linux agent nema `install-paketomat` (ServiceAgent, faza 4c).
+- ISO i dalje instalira `tar.gz` kroz `install.sh`; prelaz na `.deb` iz lokalnog repozitorijuma ISO-a kasnije.
+- Windows instaler nije probao na VM-u (instalacija, nadogradnja, zatvaranje kiosk-a); prelaz sa v2 — F7.
+- `install.sh` nije transakcioni: jedinica i konfiguracija (`--config`) se zamenjuju pre `current`; ako aktivacija
+  padne, staro izdanje radi sa novom jedinicom. Agentov snimak pre nadogradnje to vraća (4c); ručno: ponoviti instalaciju.
+- Uklanjanje omotača (`apt-get remove toppos-kiosk`) ostavlja kiosk uključen, a `apt autoremove` posle toga može da
+  ukloni zavisnosti (cage, seatd); ne uklanjati paket dok deinstalacija nije dogovorena sa Agentom.
+- `linux-arm64` (`--arch arm64`): alat ga podržava, skripta pravi samo `amd64`.

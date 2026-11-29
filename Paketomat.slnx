@@ -17,6 +17,7 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/TopPos.AgentPipe.TestClient/TopPos.AgentPipe.TestClient.csproj" />
+    <Project Path="tools/TopPos.Release/TopPos.Release.csproj" />
     <Project Path="tools/TopPos.Simulators.Locker/TopPos.Simulators.Locker.csproj" />
     <Project Path="tools/TopPos.Simulators.Server/TopPos.Simulators.Server.csproj" />
     <Project Path="tools/TopPos.Simulators/TopPos.Simulators.csproj" />
@@ -25,6 +26,7 @@
     <Project Path="tests/TopPos.Kiosk.E2E.Tests/TopPos.Kiosk.E2E.Tests.csproj" />
     <Project Path="tests/TopPos.Kiosk.Tests/TopPos.Kiosk.Tests.csproj" />
     <Project Path="tests/TopPos.Kiosk.UI.Tests/TopPos.Kiosk.UI.Tests.csproj" />
+    <Project Path="tests/TopPos.Release.Tests/TopPos.Release.Tests.csproj" />
     <Project Path="tests/TopPos.Simulators.Tests/TopPos.Simulators.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">

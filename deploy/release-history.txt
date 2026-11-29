@@ -1,0 +1,1 @@
+# Izdanja kiosk-a v4 (deploy/build-release.ps1): datum, verzija, commit.

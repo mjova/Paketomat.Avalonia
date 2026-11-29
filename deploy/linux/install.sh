@@ -6,15 +6,20 @@
 # Bez --kiosk-boot: program, servis, korisnik i podešavanja su na mestu, ali se pri boot-u i dalje diže postojeći desktop;
 # servis se pokreće ručno (systemctl start toppos-kiosk). Sa --kiosk-boot: boot-mode.sh kiosk (multi-user.target sa
 # servisom, desktop se ne diže). Povratak: sudo /opt/toppos-kiosk/boot-mode.sh desktop (doc/deploy-linux.md).
+# --deb: poziv iz postinst-a paketa toppos-kiosk (.deb omotač, tools/TopPos.Release): bez apt-get-a.
+# Servis se nikad ne gasi ni ne pokreće (pokrenut kiosk radi dalje iz svog izdanja do restarta). Izlaz: 0 = instalirano
+# (i ponovljena instalacija istog sadržaja), 1 = greška, 2 = argumenti, 3 = brava zauzeta (posle 120 s).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 config=
 kiosk_boot=0
+deb=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--config) config="$2"; shift 2 ;;
 		--kiosk-boot) kiosk_boot=1; shift ;;
+		--deb) deb=1; shift ;;
 		*) echo "Nepoznat argument: $1" >&2; exit 2 ;;
 	esac
 done
@@ -42,6 +47,21 @@ prefix=/opt/toppos-kiosk
 release="$prefix/releases/$label"
 etc=/etc/toppos-kiosk
 
+# Zavisnosti: paketi.txt (isti spisak koristi iso/napravi-iso.sh za lokalni repozitorijum ISO-a) i ICU (globalizacija
+# .NET-a), čije ime zavisi od izdanja (libicu76 na Debianu 13, libicu72 na Debianu 12, libicu74 na Ubuntu 24.04). Iz .deb-a
+# (--deb, postinst) ih je već rešio apt (Depends), a apt-get se iz postinst-a i ne sme pozvati (dpkg drži svoju bravu).
+# Pre brave instalacije: apt može usput da dovrši nepodešen paket toppos-kiosk, čiji postinst (install.sh --deb) uzima
+# istu bravu — da je ova skripta drži, čekali bi jedno drugo.
+if [ "$deb" -eq 0 ]; then
+	apt-get update
+	icu=$(apt-cache search --names-only '^libicu[0-9]+$' | awk '{ print $1 }' | sort -V | tail -n 1)
+	if [ -z "$icu" ]; then
+		echo "Paket libicuNN nije nađen u apt izvorima." >&2
+		exit 1
+	fi
+	# shellcheck disable=SC2046
+	DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(grep -v '^#' paketi.txt) "$icu"
+fi
 # Brava instalacije (dogovor sa Agentom, doc/deploy-linux.md „Izdanja, brava i snimak Agenta“): ista brava drži Agent dok
 # pravi ili vraća snimak (i instalira izdanje), da snimak ne nastane usred instalacije. Folder je root 755, pa bravu ne
 # može da drži toppos. Za ceo tok, uključujući čišćenje.
@@ -71,16 +91,6 @@ if [ -e "$release" ]; then
 	fi
 fi
 
-# Zavisnosti: paketi.txt (isti spisak koristi iso/napravi-iso.sh za lokalni repozitorijum ISO-a) i ICU (globalizacija
-# .NET-a), čije ime zavisi od izdanja (libicu76 na Debianu 13, libicu72 na Debianu 12, libicu74 na Ubuntu 24.04).
-apt-get update
-icu=$(apt-cache search --names-only '^libicu[0-9]+$' | awk '{ print $1 }' | sort -V | tail -n 1)
-if [ -z "$icu" ]; then
-	echo "Paket libicuNN nije nađen u apt izvorima." >&2
-	exit 1
-fi
-# shellcheck disable=SC2046
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(grep -v '^#' paketi.txt) "$icu"
 # cage pre 0.2.0 (Debian 12) ne vraća izlazni kod kioska, pa servis kiosk posle ShutdownApplication (kod 75) ponovo pokrene.
 cage_version=$(dpkg-query -W -f '${Version}' cage)
 if dpkg --compare-versions "$cage_version" lt 0.2.0; then
@@ -142,9 +152,6 @@ if [ "$complete_existing" -eq 0 ]; then
 else
 	fix_release_permissions "$release"
 fi
-previous=$(readlink -f "$prefix/current" 2> /dev/null || true)
-ln -sfn "$release" "$prefix/.current-new"
-mv -T "$prefix/.current-new" "$prefix/current"
 install -m 755 boot-mode.sh "$prefix/boot-mode.sh"
 install -m 755 podesi-kiosk.sh "$prefix/podesi-kiosk.sh"
 
@@ -174,6 +181,18 @@ systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 if [ "$running" -eq 1 ]; then
 	systemctl daemon-reload
 fi
+
+# Boot u kiosk (--kiosk-boot) pre zamene izdanja: ako systemctl enable/set-default padne, aktivno ostaje staro izdanje.
+if [ "$kiosk_boot" -eq 1 ]; then
+	"$prefix/boot-mode.sh" kiosk
+fi
+
+# Aktivno izdanje se menja POSLEDNJE (dogovor sa Agentom): sve što može da padne (jedinica, konfiguracija, maske,
+# daemon-reload, --kiosk-boot) je pre, pa neuspeh ostavlja staro izdanje aktivnim. Posle zamene ide samo čišćenje (ne
+# obara instalaciju).
+previous=$(readlink -f "$prefix/current" 2> /dev/null || true)
+ln -sfn "$release" "$prefix/.current-new"
+mv -T "$prefix/.current-new" "$prefix/current"
 
 # --- čišćenje izdanja (početak) ---
 # Stara izdanja se brišu, osim: novog, prethodnog aktivnog (vraćanje promenom linka) i onih na koja pokazuju snimci
@@ -210,8 +229,12 @@ clean_releases() {	# <releases folder> <spisak izdanja snimaka> <opis snimaka> <
 			echo "Čišćenje izdanja preskočeno: $in_use ima neispravan red ili se ne može pročitati." >&2
 			return 0
 		fi
+		# Funkcija se zove i iz || (tada set -e ne važi u njoj), pa se greške proveravaju izričito.
 		local -a names=()
-		mapfile -t names < "$in_use"
+		if ! mapfile -t names < "$in_use"; then
+			echo "Čišćenje izdanja preskočeno: čitanje $in_use nije uspelo." >&2
+			return 0
+		fi
 		for name in "${names[@]}"; do
 			keep[$name]=1
 		done
@@ -220,8 +243,11 @@ clean_releases() {	# <releases folder> <spisak izdanja snimaka> <opis snimaka> <
 		[ -d "$dir" ] && [ ! -L "$dir" ] || continue
 		name=${dir##*/}
 		[ -n "${keep[$name]:-}" ] && continue
-		rm -rf -- "$dir"
-		echo "Obrisano staro izdanje $name."
+		if rm -rf -- "$dir"; then
+			echo "Obrisano staro izdanje $name."
+		else
+			echo "UPOZORENJE: brisanje starog izdanja $name nije uspelo." >&2
+		fi
 	done
 }
 
@@ -258,13 +284,12 @@ elif [ "$previous" = "$release_real" ]; then
 elif running=$(running_releases "$releases_real"); then
 	mapfile -t running_names <<< "$running"
 	clean_releases "$prefix/releases" "$snapshots/releases-in-use" "$snapshots/snapshots.json" "$label" "${previous##*/}" \
-		"${running_names[@]}"
+		"${running_names[@]}" || echo "UPOZORENJE: čišćenje starih izdanja nije uspelo; izdanje $label je instalirano." >&2
 else
 	echo "Čišćenje izdanja preskočeno: ne zna se iz kog izdanja kiosk radi." >&2
 fi
 
 if [ "$kiosk_boot" -eq 1 ]; then
-	"$prefix/boot-mode.sh" kiosk
 	echo "Restart: systemctl reboot. Povratak na desktop: sudo $prefix/boot-mode.sh desktop."
 else
 	echo "Instalirano. Ručno pokretanje: systemctl start toppos-kiosk (prelazi na tty1 — ne pored desktopa na tty1, doc/deploy-linux.md)."
