@@ -121,8 +121,12 @@ namespace TopPos.Release
 
 		/// <summary>
 		/// <c>postinst</c>: pri <c>configure</c> izdanje instalira <c>install.sh --deb</c> (bez apt-get-a: zavisnosti je već
-		/// rešio dpkg/apt). Neuspeh (npr. brava zauzeta, izlaz 3) ostavlja paket nepodešen: <c>dpkg --configure -a</c>
-		/// ponavlja. Uklanjanje paketa ne briše instalirana izdanja; deinstalacija je <c>/opt/toppos-kiosk/uninstall.sh</c>.
+		/// rešio dpkg/apt). Neuspeh <c>install.sh</c>-a (npr. brava zauzeta, izlaz 3) se javlja na stderr, a postinst ipak
+		/// izlazi sa 0 (dogovor sa Agentom 30.11.2026): polupodešen paket bi svaki kasniji apt posao (samonadogradnja Agenta,
+		/// unattended-upgrades, ručni apt) ponovo podešavao i tako menjao <c>current</c> bez Agenta i snimka. Paket je tada
+		/// raspakovan, a aktivno izdanje nepromenjeno: Agent posle apt-a poredi <c>current/paketomat.ver</c> sa oznakom i
+		/// ponavlja sa <c>--reinstall</c>. Uklanjanje paketa ne briše instalirana izdanja; deinstalacija je
+		/// <c>/opt/toppos-kiosk/uninstall.sh</c>.
 		/// </summary>
 		public static IReadOnlyList<DebFile> MaintainerScripts(ProbeFault fault = ProbeFault.None)
 		{
@@ -137,7 +141,10 @@ namespace TopPos.Release
 								"case \"$1\" in\n" +
 								"\tconfigure)\n" +
 								probe +
-								"\t\t/" + PackageDirectory + "/install.sh --deb\n" +
+								"\t\tif ! /" + PackageDirectory + "/install.sh --deb; then\n" +
+								"\t\t\techo \"toppos-kiosk: instalacija izdanja nije uspela (install.sh) - paket je raspakovan, aktivno izdanje\" \\\n" +
+								"\t\t\t\t\"nije promenjeno (/opt/toppos-kiosk/current/paketomat.ver); ponoviti instalaciju.\" >&2\n" +
+								"\t\tfi\n" +
 								"\t\t;;\n" +
 								"esac\n" +
 								"exit 0\n";

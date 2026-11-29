@@ -69,6 +69,18 @@ namespace TopPos.Release.Tests
 			Assert.DoesNotContain("\r", postinst.Text);
 		}
 
+		/// <summary>Neuspeh install.sh ne ostavlja paket polupodešen (svaki kasniji apt bi ga ponovo podešavao): poruka i izlaz 0.</summary>
+		[Fact]
+		public void Postinst_reports_install_sh_failure_and_still_exits_0()
+		{
+			string postinst = DebReader.ReadControl(Build()).Single(e => e.Name == "./postinst").Text;
+
+			Assert.Contains("\t\tif ! /usr/lib/toppos-kiosk/paket/install.sh --deb; then\n", postinst);
+			Assert.Contains("instalacija izdanja nije uspela", postinst);
+			Assert.DoesNotContain("exit 1", postinst);
+			Assert.EndsWith("esac\nexit 0\n", postinst);
+		}
+
 		[Fact]
 		public void Release_is_unpacked_into_the_package_directory_owned_by_root_with_modes()
 		{

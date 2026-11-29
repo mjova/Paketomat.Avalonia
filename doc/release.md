@@ -48,7 +48,13 @@ ključem `deploy/paketomat-signing.pub` po pravilima servera i agenta (`TopPos.R
 ga instalira sa `install.sh --deb` (releases/current, brava, čišćenje — `doc/deploy-linux.md`). Zato dpkg ne briše
 stara izdanja (vraćanje promenom linka, snimci Agenta), a zavisnosti (`paketi.txt` + `libicu76 | libicu74 | libicu72`)
 rešava apt iz `Depends`. `install.sh --deb` ne zove apt-get i ne gasi ni ne pokreće servis. Uklanjanje paketa briše
-samo `/usr/lib/toppos-kiosk/paket/`; izdanja, konfiguracija i jedinica ostaju (deinstalacija je poseban dogovor).
+samo `/usr/lib/toppos-kiosk/paket/`; izdanja, konfiguracija i jedinica ostaju (deinstalacija: `/opt/toppos-kiosk/uninstall.sh`).
+
+**Neuspeh `install.sh` ne obara apt** (dogovor sa Agentom 30.11.2026): postinst javi grešku na stderr i izađe sa 0, pa
+dpkg vodi paket kao instaliran (`ii`), a `current` ostaje na starom izdanju. Polupodešen paket bi svaki kasniji apt posao
+(samonadogradnja Agenta, unattended-upgrades, ručni `apt install`) ponovo podešavao i tako prebacio `current` bez Agenta,
+snimka i portala (nalaz E2E na Kiosk4 30.11.2026). Zato apt izlaz 0 nije dokaz instalacije: uspeh je
+`current/paketomat.ver` = oznaka izdanja (Agent to proverava i ponavlja sa `--reinstall`); ručno — proveriti isto.
 
 Agent (faza 4c, dogovor 29.11.2026): provera ZIP-a → snimak → ShutdownApplication + `systemctl stop` →
 `apt-get install -y --reinstall ./toppos-kiosk_<ver>_amd64.deb` (bez Agentove brave: install.sh je uzima sam) →
