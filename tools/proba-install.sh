@@ -17,7 +17,13 @@ die() { printf '\nGREŠKA: %s\n' "$*" >&2; exit 1; }
 [ $# -eq 1 ] && [ -f "$1" ] || die "Upotreba: sudo $0 <toppos-kiosk-…-linux-x64.tar.gz>"
 package=$(readlink -f "$1")
 agent=/var/lib/paketomat-agent
-[ ! -e "$agent" ] || die "$agent postoji (Agent na mašini?) — proba je samo za VM bez Agenta."
+# Folder je stanje Agenta (ključevi, nadogradnja, snimci): proba ga na kraju briše, pa ne sme da radi ni uz Agent koji je
+# instaliran, ni uz ostatak foldera. Ne brisati ga ručno da bi proba prošla — proba ide na VM bez Agenta.
+if [ -e /opt/paketomat-agent ] || systemctl cat paketomat-agent.service > /dev/null 2>&1 \
+	|| pgrep -f '[p]aketomat-agent' > /dev/null; then
+	die "Na mašini je Paketomat Agent (/opt/paketomat-agent ili paketomat-agent.service) — proba je samo za VM bez Agenta."
+fi
+[ ! -e "$agent" ] || die "$agent postoji (stanje Agenta) — proba je samo za VM bez Agenta; folder ne brisati."
 if systemctl is-active --quiet toppos-kiosk 2> /dev/null; then
 	die "toppos-kiosk radi — zaustaviti ga pre probe (sudo systemctl stop toppos-kiosk)."
 fi
