@@ -96,7 +96,7 @@ deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x6
 - netinst se preuzima sa cdimage.debian.org i proverava (SHA256SUMS sa potpisom Debian CD ključa, otisak u skripti); isto
   važi za ISO dat sa `--iso` (ranija tačkasta izdanja iz `cdimage/archive`);
 - paketi iz `paketi.txt`, `libicuNN` i `iso/dodatni-paketi.txt` (`openssh-server`, `sudo`, `ifupdown`, `dhcpcd-base`,
-  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala) se
+  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta) se
   sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na ISO-u;
 - lozinka servisnog korisnika se kuca pri pravljenju; u ISO ide samo heš. ISO zato nije za javno deljenje. Ishod je
   `Installer/iso/toppos-paketomat-debian13-<oznaka>.iso` (van git-a) sa `.sha256`;

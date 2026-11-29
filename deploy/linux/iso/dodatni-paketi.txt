@@ -2,8 +2,8 @@
 # minimalna instalacija bez preporuka ih nema), daljinski pristup, mreža i kad je instalacija bila
 # bez mreže (ifupdown + DHCP klijent; instaler ih dodaje samo kad DHCP uspe), podešavanje posle prvog boot-a
 # (podesi-kiosk.sh koristi python3 za JSON), provera zvuka, preuzimanje (komanda za instalaciju agenta iz portala počinje
-# sa curl; ca-certificates za HTTPS, jer je curl-u samo preporuka, a instalacija je bez preporuka). Jedan paket po redu;
-# redovi sa # se preskaču.
+# sa curl; ca-certificates za HTTPS, jer je curl-u samo preporuka, a instalacija je bez preporuka), slika ekrana (agent
+# pravi PNG sa grim-om kao toppos pod cage-om). Jedan paket po redu; redovi sa # se preskaču.
 dbus
 libpam-systemd
 openssh-server
@@ -14,3 +14,4 @@ python3
 alsa-utils
 curl
 ca-certificates
+grim
