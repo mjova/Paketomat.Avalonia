@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Principal;
 using System.Text.Json.Nodes;
 using TopPos.Agent.Contracts;
+using TopPos.Kiosk.AgentCommunication;
 using TopPos.Kiosk.Workflow;
 using TopPos.E2E.Tests.Infrastructure;
 using Xunit;
@@ -133,6 +134,8 @@ namespace TopPos.E2E.Tests.Scenarios
 
 				Assert.True(exitCode == 0, $"test klijent je završio sa {exitCode} (0 = Completed i proces kioska izašao)");
 				Assert.True(kiosk.ClientHasExited, "proces kioska mora da izađe posle Completed");
+				// v4: kod koji systemd servis ne ponavlja (deploy/linux/toppos-kiosk.service), isti na obe platforme.
+				Assert.Equal(ShutdownApplicationHandler.ProcessExitCode, kiosk.ClientExitCode);
 				// Redosled u logu: prihvatanje → izlazak na zahtev Agenta → kanal zatvoren → kontroler → završni upis.
 				int accepted = SingleLine(kiosk, mark, $"→ {AgentResultCodes.Completed}");
 				Assert.Contains(AgentCommands.ShutdownApplication, kiosk.Log.LinesAfter(mark, $"→ {AgentResultCodes.Completed}")[0]);

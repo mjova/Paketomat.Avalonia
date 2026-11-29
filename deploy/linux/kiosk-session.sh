@@ -9,6 +9,7 @@ program_dir=$(dirname "$(readlink -f "$0")")
 cage_pid=$!
 
 stop() {
+	interrupted=1
 	kiosk_pid=$(pgrep -P "$cage_pid" -x TopPos.Kiosk | head -n 1)
 	if [ -n "$kiosk_pid" ]; then
 		kill -TERM "$kiosk_pid" 2> /dev/null
@@ -19,10 +20,17 @@ stop() {
 }
 trap stop TERM INT
 
-# wait se prekida kad stigne signal (posle obrade); čeka se dok cage stvarno ne izađe.
+# wait se prekida kad stigne signal (trap se izvrši odmah posle) i tada vraća >128, ne kod cage-a: prekinut wait se
+# ponavlja i kad je cage u međuvremenu izašao (shell pamti njegov kod do sledećeg wait-a). 127 = kod je već preuzet
+# (signal stigao posle završenog wait-a), pa ostaje prethodni; na prvom wait-u (cage ne postoji) ostaje 127.
+status=127
 while :; do
+	interrupted=
 	wait "$cage_pid"
-	status=$?
-	kill -0 "$cage_pid" 2> /dev/null || break
+	result=$?
+	[ "$result" -eq 127 ] && break
+	status=$result
+	[ -z "$interrupted" ] && break
 done
+# Kod cage-a je kod kioska (cage 0.2.0+): 75 posle ShutdownApplication servis ne ponavlja (RestartPreventExitStatus).
 exit "$status"

@@ -39,6 +39,11 @@ KillMode=mixed
 TimeoutStopSec=30
 Restart=always
 RestartSec=2
+# 75 = izlazak posle ShutdownApplication od Agenta: namerno gašenje (nije „failed“) bez ponovnog pokretanja; Agent posle
+# posla (restart, instalacija) sam radi systemctl start. Pad i SIGTERM idu kroz Restart=always. Kod stiže od kioska kroz
+# cage (0.2.0 vraća izlazni kod klijenta; 0.1.4 iz Debiana 12 ne) i kiosk-session.sh.
+SuccessExitStatus=75
+RestartPreventExitStatus=75
 
 [Install]
 # Režim kiosk je multi-user.target bez desktopa (boot-mode.sh); display manager se tada ne diže.

@@ -84,6 +84,9 @@ namespace TopPos.E2E.Tests.Infrastructure
 		/// <summary>Klijent je izašao sam (npr. gašenje na zahtev Agenta).</summary>
 		public bool ClientHasExited => _client is { HasExited: true };
 
+		/// <summary>Izlazni kod klijenta koji je izašao sam, inače null.</summary>
+		public int? ClientExitCode => _client is { HasExited: true } client ? client.ExitCode : null;
+
 		/// <summary>Pada odmah ako je klijent ugašen (izuzetak, Esc...), umesto da čeka timeout.</summary>
 		public void EnsureClientAlive()
 		{

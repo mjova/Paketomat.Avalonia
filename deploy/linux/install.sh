@@ -53,6 +53,11 @@ if [ -z "$icu" ]; then
 fi
 # shellcheck disable=SC2046
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(grep -v '^#' paketi.txt) "$icu"
+# cage pre 0.2.0 (Debian 12) ne vraća izlazni kod kioska, pa servis kiosk posle ShutdownApplication (kod 75) ponovo pokrene.
+cage_version=$(dpkg-query -W -f '${Version}' cage)
+if dpkg --compare-versions "$cage_version" lt 0.2.0; then
+	echo "UPOZORENJE: cage $cage_version ne vraća izlazni kod kioska (treba 0.2.0+, Debian 13); posle gašenja na zahtev Agenta servis ponovo pokreće kiosk." >&2
+fi
 
 # U chroot-u instalera systemd ne radi: systemctl cat i enable --now tamo padaju (systemd 257), pa se jedinica čita sa
 # diska, a servisi se samo uključuju (pokreće ih prvi boot).

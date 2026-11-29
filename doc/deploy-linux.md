@@ -192,6 +192,15 @@ prikaz dok kiosk još radi. Pri gašenju sistema servis staje pre seatd-a (`Afte
 
 Kad kiosk padne, cage izlazi i servis se ponovo pokreće posle 2 s (`Restart=always`).
 
+**Gašenje na zahtev Agenta** (`ShutdownApplication`): kiosk proverava zauzetost i zabranjuje nove sesije u jednom koraku,
+uredno se gasi i izlazi sa kodom **75**. Servis taj kod ne ponavlja i ne vodi kao pad (`RestartPreventExitStatus=75`,
+`SuccessExitStatus=75`), pa kiosk ostaje ugašen dok ga Agent posle posla ne pokrene (`systemctl start`). Kod prolazi kroz
+cage (od 0.2.0, Debian 13, cage vraća izlazni kod klijenta; 0.1.4 iz Debiana 12 uvek vraća 0, pa bi servis kiosk ponovo
+pokrenuo) i kroz `kiosk-session.sh` (`exit` sa kodom cage-a; prekinut `wait` se ponavlja). SIGTERM (`systemctl stop`)
+daje 0, osim posle prihvaćenog `ShutdownApplication` (tada 75). Agent posle izlaza procesa uvek radi sinhroni
+`systemctl stop` (jedinica je još aktivna dok cage i skripta završavaju), pa posao, pa `systemctl start` i proverava novi
+PID — ugovor `ShutdownApplication.md`, odeljak „Linux (kiosk v4)“.
+
 **Zašto seatd, a ne logind sesija (`PAMName`).** Proba na Debian VM-u 10.11.2026 sa `PAMName`:
 - logind premešta sve procese servisa u svoj `session-N.scope`;
 - kad se taj scope gasi, kao pri gašenju sistema, paralelno sa servisom, svi procesi odmah dobijaju SIGTERM i SIGHUP;

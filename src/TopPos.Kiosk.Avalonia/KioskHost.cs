@@ -58,6 +58,8 @@ namespace TopPos.Kiosk.UI
 		// Kanal ka Agentu i njegovo zatvaranje (jedno, i za ugnežđen CompleteShutdown); samo UI nit.
 		private AgentPipeServer? _agentPipeServer;
 		private Task? _agentPipeStopping;
+		// v4: ShutdownApplication je prihvaćen (nit kanala); izlazni kod čita OnExit na UI niti.
+		private volatile bool _shutdownByAgentAccepted;
 
 		public async Task StartAsync()
 		{
@@ -305,7 +307,7 @@ namespace TopPos.Kiosk.UI
 																						 appConfiguration.General.MaximumUnlockCodeLength),
 															 microsoftLogger);
 			var agentCommands = new AgentCommandDispatcher([
-									new ShutdownApplicationHandler(statusSource, _viewModel.TryBeginAgentOperation, RequestShutdownByAgent, microsoftLogger),
+									new ShutdownApplicationHandler(statusSource, AcceptShutdownByAgent, RequestShutdownByAgent, microsoftLogger),
 									new BeginRemoteServiceHandler(remoteService),
 									new OpenDoorsHandler(remoteService),
 									new EndRemoteServiceHandler(remoteService),
@@ -385,7 +387,31 @@ namespace TopPos.Kiosk.UI
 
 		// ShutdownApplication (Agent): redovan izlazak na UI niti — CompleteShutdown zatvara kanal i kontroler i upisuje
 		// CleanShutdown. Poziva se van UI niti, posle upisa odgovora Agentu; ne blokira.
-		private void RequestShutdownByAgent() => Dispatcher.UIThread.Post(() => lifetime.Shutdown(0));
+		private void RequestShutdownByAgent() => Dispatcher.UIThread.Post(() => lifetime.Shutdown(ShutdownApplicationHandler.ProcessExitCode));
+
+		// v4: prijem ShutdownApplication (vlasništvo Agenta) je konačan, pa se od tog trenutka izlazi sa kodom koji systemd ne
+		// ponavlja (OnExit), i kad gašenje pokrene nešto drugo (SIGTERM pre nastavka posle upisa odgovora).
+		private KioskLease? AcceptShutdownByAgent(string description)
+		{
+			var lease = _viewModel!.TryBeginAgentOperation(description);
+			if (lease != null) {
+				_shutdownByAgentAccepted = true;
+			}
+			return lease;
+		}
+
+		/// <summary>
+		/// Kraj petlje aplikacije: uredan izlazak (<see cref="CompleteShutdown"/>) i izlazni kod. Posle prihvaćenog
+		/// ShutdownApplication kod je <see cref="ShutdownApplicationHandler.ProcessExitCode"/> bez obzira na to ko je pozvao
+		/// Shutdown; Avalonia uzima kod iz argumenta događaja.
+		/// </summary>
+		public void OnExit(ControlledApplicationLifetimeExitEventArgs e)
+		{
+			CompleteShutdown();
+			if (_shutdownByAgentAccepted) {
+				e.ApplicationExitCode = ShutdownApplicationHandler.ProcessExitCode;
+			}
+		}
 
 		// Ograničeno čekanje na UI niti: server ne koristi UI nit za gašenje (nastavci su van nje). Ugnežđen poziv (CompleteShutdown)
 		// čeka isto zatvaranje. StopAsync ide na pool nit: lock u njegovom sinhronom delu na UI niti ne sme da se ugnezdi.
@@ -453,7 +479,9 @@ namespace TopPos.Kiosk.UI
 			}
 
 			_audioPlayer?.Dispose();
-			_shutdownSignal?.Dispose();
+			// v4: obrada signala (_shutdownSignal) ostaje do izlaska procesa: posle odjave bi SIGTERM tokom zatvaranja loga ili
+			// povratka iz Main ugasio proces signalom (143), a ne izlaznim kodom (75 posle ShutdownApplication). Ponovljen signal
+			// ovde samo otkazuje podrazumevano gašenje; Shutdown koji zakaže ne radi ništa (gašenje je već u toku).
 			Log.CloseAndFlush();
 			_singleInstance?.Dispose();
 			_shutdownCompleted = true;

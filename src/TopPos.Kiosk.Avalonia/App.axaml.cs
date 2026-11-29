@@ -25,7 +25,7 @@ namespace TopPos.Kiosk.UI
 				var host = new KioskHost(desktop, window);
 				_host = host;
 				desktop.ShutdownRequested += (_, e) => host.OnShutdownRequested(e);
-				desktop.Exit += (_, _) => host.CompleteShutdown();
+				desktop.Exit += (_, e) => host.OnExit(e);
 				// Start tek kad lifetime pokrene petlju i prikaže prozor: rani izlaz (druga instanca, greška) iz ove metode bi zatvorio
 				// prozor koji lifetime posle pokušava da prikaže.
 				Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = host.StartAsync());

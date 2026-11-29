@@ -15,6 +15,13 @@ namespace TopPos.Kiosk.AgentCommunication
 	/// </summary>
 	public sealed class ShutdownApplicationHandler : IAgentCommandHandler
 	{
+		/// <summary>
+		/// v4: izlazni kod procesa posle prihvaćenog <see cref="AgentCommands.ShutdownApplication"/> (EX_TEMPFAIL). Na Linuxu ga
+		/// systemd servis ne ponavlja (<c>RestartPreventExitStatus</c>, <c>SuccessExitStatus</c>), pa kiosk ostaje ugašen dok
+		/// ga Agent ne pokrene; pad i SIGTERM idu dalje kroz <c>Restart=always</c>. Windows ga ne koristi (v2: 0).
+		/// </summary>
+		public const int ProcessExitCode = 75;
+
 		private readonly KioskStatusSource _statusSource;
 		private readonly Func<string, KioskLease?> _tryBeginAgentOperation;
 		private readonly Action _requestShutdown;
