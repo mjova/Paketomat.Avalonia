@@ -22,8 +22,10 @@ deploy/linux/publish.sh [--rid linux-x64|linux-arm64] [--version 4.0.0]
 
 Paket je Release i self-contained (.NET runtime je unutra), bez trimovanja. Ishod je
 `artifacts/toppos-kiosk-<oznaka>-<rid>.tar.gz`. Oznaka ima oblik `<verzija ili dev>-<UTC vreme>-<commit>[-dirty]`. Ona je
-ujedno ime foldera izdanja na uređaju, pa je jedinstvena za svaki build. Oznaka se upisuje u `paketomat.ver` i u zaglavlje
-loga. `app-configuration.json` ne ulazi u paket. Skripta radi na Linuxu i iz Git Bash-a na Windows-u.
+ujedno ime foldera izdanja na uređaju, pa je jedinstvena za svaki build (vreme do minuta, commit sa 7 znakova). Oznaka se
+upisuje u `paketomat.ver` i u zaglavlje loga, a kiosk je javlja serveru kao verziju paketomata, pa ima najviše 32 znaka
+(ograničenje servera): `4.0.0-202611291045-1a2b3c4` je 26, sa `-dirty` 32. Duža oznaka (duža `--version`) prekida
+`publish.sh`. `app-configuration.json` ne ulazi u paket. Skripta radi na Linuxu i iz Git Bash-a na Windows-u.
 
 ## Instalacija
 

@@ -27,13 +27,20 @@ if ! command -v dotnet > /dev/null; then
 fi
 
 # Oznaka izdanja je i ime foldera na uređaju (install.sh ne prepisuje instalirano izdanje), pa mora biti jedinstvena:
-# verzija ili „dev“ + vreme build-a + commit (+ „-dirty“ uz neupisane izmene).
-hash=$(git rev-parse --short=12 HEAD)
+# verzija ili „dev“ + vreme build-a (UTC, do minuta) + commit (+ „-dirty“ uz neupisane izmene). Kiosk je javlja serveru
+# kao verziju paketomata, a server prima najviše 32 znaka (InventoryRules.MaxLockerVersionLength u ServiceAgent-u):
+# 4.0.0-202611291045-1a2b3c4 je 26, sa -dirty 32.
+max_label=32
+hash=$(git rev-parse --short=7 HEAD)
 dirty=
 if [ -n "$(git status --porcelain)" ]; then
 	dirty=-dirty
 fi
-label="${version:-dev}-$(date -u +%Y%m%d%H%M%S)-$hash$dirty"
+label="${version:-dev}-$(date -u +%Y%m%d%H%M)-$hash$dirty"
+if [ ${#label} -gt $max_label ]; then
+	echo "Oznaka izdanja $label ima ${#label} znakova (najviše $max_label): kraća --version." >&2
+	exit 2
+fi
 
 name="toppos-kiosk-$label-$rid"
 stage="artifacts/$name"
