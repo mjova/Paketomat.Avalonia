@@ -210,13 +210,19 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       korisnik programa; izdanje za Windows i Linux jednom skriptom na Windows-u (`deploy/build-release.ps1`, `doc/release.md`)
 - [x] Potpis i manifest izdanja sa oznakom OS-a (`platform`, `install.type`; potpisan manifest kao ServiceAgent) —
       dogovor sa Agentom 29.11.2026 (4c: server prima linux paketomat, `apt-get install --reinstall ./…deb`); `arch` još ne
-- [ ] Nadogradnja i vraćanje (ekvivalent `LockerStation.snapshot`) koje čuva redove potvrda i stanje
+- [x] Prva nadogradnja kroz portal i Agenta (4c, agent 1.4.20) na Kiosk4-Linux 29.11.2026: paket `4.0.0-proba` (pravi
+      ključ), snimak, `ShutdownApplication` (izlaz 0,4 s), `apt-get install --reinstall`, novi PID potvrđen kanalom, kiosk
+      do Ready; čišćenje je sačuvalo izdanje iz snimka Agenta
+- [ ] Nadogradnja i vraćanje (ekvivalent `LockerStation.snapshot`) koje čuva redove potvrda i stanje — vraćanje iz
+      snimka Agenta još nije probano
 - [ ] Logovanje (Serilog putanje, Seq)
-- [ ] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a
+- [x] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a
       iz flote i stanje „konfiguracija nije spremna“ bez restart petlje; oznaka izdanja najviše 32 znaka; čišćenje
       starih izdanja ne briše izdanje iz snimka agenta (zajednička brava sa `install.sh`); provera zauzetosti i zabrana
-      novih sesija u jednom koraku pre `systemctl stop` (ugovor pipe komandi); potrošnja CPU u praznom hodu na
-      pravom hardveru (na VM-u ~60 % jezgra, llvmpipe)
+      novih sesija u jednom koraku pre `systemctl stop` (`ShutdownApplication`, izlaz 75)
+- [ ] Ostatak: potrošnja CPU u praznom hodu na pravom hardveru (na VM-u ~60 % jezgra, llvmpipe; `renderD128`
+      Permission denied); `apt-mark manual` za zavisnosti; ISO prelazi na `.deb`; `arch` u manifestu; dogovor o
+      deinstalaciji; proba `tools/proba-install.sh` na VM-u bez Agenta
 
 ### F6 — Pilot (2–3 nedelje)
 - [ ] Sva četiri tipa kontrolera, POS, PenPOS/ESIR, barkod, gašenje, nestanak struje
