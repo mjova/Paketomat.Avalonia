@@ -40,7 +40,7 @@ sudo ./install.sh --config /putanja/app-configuration.json [--kiosk-boot]
 | Program (po izdanju) | `/opt/toppos-kiosk/releases/<oznaka>`, aktivno: link `/opt/toppos-kiosk/current` |
 | Konfiguracija (`app-configuration.json`, `serilog.json`) | `/etc/toppos-kiosk` (`ConfigurationDirectory`, root, samo za čitanje) |
 | Stanje (`status.lock`, redovi potvrda, dnevnik operacija) | `/var/lib/toppos-kiosk` (`StateDirectory`) |
-| Logovi (kiosk, `ECR/`) | `/var/log/toppos-kiosk` (`LogsDirectory`); izlaz procesa u `journalctl -u toppos-kiosk` |
+| Logovi (kiosk, `ECR/`) | `/var/log/toppos-kiosk` (`LogsDirectory`); izlaz procesa u `journalctl -u toppos-kiosk`; kiosk pri pokretanju briše `log-*.txt` i `ECR/*.log` starije od 90 dana (i fajlove prethodnih izdanja) |
 
 `install.sh`:
 - instalira zavisnosti iz `paketi.txt` (`cage`, `xwayland`, `seatd`, `kbd` za `chvt`, `procps` za `pgrep`, `libvlc5`, `vlc-plugin-base`,

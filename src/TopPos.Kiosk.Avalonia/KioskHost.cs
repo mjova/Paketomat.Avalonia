@@ -525,7 +525,26 @@ namespace TopPos.Kiosk.UI
 			}));
 			Log.Information("Folderi: program {Program}, konfiguracija {Configuration}, stanje {State}, logovi {Logs}.",
 							_paths.ProgramDirectory, _paths.ConfigurationDirectory, _paths.StateDirectory, _paths.LogDirectory);
+			DeleteOldLogsInBackground();
 			return true;
+		}
+
+		/// <summary>v4: logovi stariji od <see cref="LogRetention.MaxAge"/>, van UI niti — pokretanje ih ne čeka.</summary>
+		private void DeleteOldLogsInBackground()
+		{
+			string logDirectory = _paths.LogDirectory;
+			_ = Task.Run(() => {
+				try {
+					var (deleted, errors) = LogRetention.DeleteOld(logDirectory, DateTime.UtcNow);
+					if (deleted > 0 || errors.Count > 0) {
+						Log.Information("Stari logovi (stariji od {Days} dana): obrisano {Deleted}, nije obrisano {Failed} [{Errors}].",
+										LogRetention.MaxAge.TotalDays, deleted, errors.Count, string.Join("; ", errors));
+					}
+				}
+				catch (Exception ex) {
+					Log.Warning("Brisanje starih logova nije uspelo: {Error}", ex.GetExceptionMessages());
+				}
+			});
 		}
 
 		/// <summary>

@@ -217,7 +217,8 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       `current` i konfiguracija iz snimka, novi PID potvrđen, kiosk do Ready; dpkg posle toga i dalje prijavljuje
       poslednji paket (`doc/deploy-linux.md`)
 - [ ] Nadogradnja i vraćanje čuvaju redove potvrda i stanje (proveriti na pravom poslu u redu potvrda)
-- [ ] Logovanje (Serilog putanje, Seq)
+- [x] Logovanje: putanje iz `IAppPaths` (`/var/log/toppos-kiosk`, `LogsDirectory`), Seq samo u DEBUG kao v2; logovi
+      stariji od 90 dana (i prethodnih izdanja, ECR) se brišu pri pokretanju — odluka korisnika 29.11.2026
 - [x] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a
       iz flote i stanje „konfiguracija nije spremna“ bez restart petlje; oznaka izdanja najviše 32 znaka; čišćenje
       starih izdanja ne briše izdanje iz snimka agenta (zajednička brava sa `install.sh`); provera zauzetosti i zabrana
@@ -406,7 +407,8 @@ lažnim hostom, `ViewRenderTests` za nove stranice, Codex pregled (1–2 prolaza
 - Paket za v2 (ispravke nađene u v4; spisak poslat v2 27.11.2026, izvodi se odjednom kad se završi v4): trka
   `StopAsync`/`DisposeAsync`, port u `OpenDoorOnceTests`, prazan `OperationJournalFolder`, nestabilan test pretplate,
   naslov prozora i Win32 omotač u E2E, test klijent (izlazni kodovi, rokovi, `--watch` uz `--request-id`), servisna
-  sesija dok je paketomat van funkcije.
+  sesija dok je paketomat van funkcije; brisanje logova starijih od 90 dana (`LogRetention`, 29.11.2026: v2 `Logs\` i
+  `Log\` ECR-a rastu bez granice).
 - Iz F0, i dalje otvoreno: testovi iz v2 koji zavise od WPF `Dispatcher`-a (`OpenDoorOnceTests`, `NcuStaleResponseTests`,
   `LockControllerShutdownTests`, `KioskStatusSourceTests`).
 
