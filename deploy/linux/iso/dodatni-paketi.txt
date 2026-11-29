@@ -1,7 +1,9 @@
 # Paketi sistema paketomata pored onih koje traži kiosk (paketi.txt): D-Bus i logind sesije (hostnamectl, SSH sesije;
 # minimalna instalacija bez preporuka ih nema), daljinski pristup, mreža i kad je instalacija bila
 # bez mreže (ifupdown + DHCP klijent; instaler ih dodaje samo kad DHCP uspe), podešavanje posle prvog boot-a
-# (podesi-kiosk.sh koristi python3 za JSON), provera zvuka. Jedan paket po redu; redovi sa # se preskaču.
+# (podesi-kiosk.sh koristi python3 za JSON), provera zvuka, preuzimanje (komanda za instalaciju agenta iz portala počinje
+# sa curl; ca-certificates za HTTPS, jer je curl-u samo preporuka, a instalacija je bez preporuka). Jedan paket po redu;
+# redovi sa # se preskaču.
 dbus
 libpam-systemd
 openssh-server
@@ -10,3 +12,5 @@ ifupdown
 dhcpcd-base
 python3
 alsa-utils
+curl
+ca-certificates
