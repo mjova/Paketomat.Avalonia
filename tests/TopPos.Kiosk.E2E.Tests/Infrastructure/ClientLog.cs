@@ -30,8 +30,8 @@ namespace TopPos.E2E.Tests.Infrastructure
 		private readonly string _logDirectory = Path.Combine(sandboxDirectory, "Logs");
 		private readonly List<string> _lines = [];
 		private readonly Lock _lock = new();
-		private string? _file;
-		private long _position;
+		// Pročitano po fajlu (do poslednjeg završenog reda).
+		private readonly Dictionary<string, long> _positions = new(StringComparer.Ordinal);
 
 		/// <summary>Kursor: broj do sada pročitanih linija. Čekanja gledaju samo linije posle njega.</summary>
 		public int Mark()
@@ -166,31 +166,31 @@ namespace TopPos.E2E.Tests.Infrastructure
 			return transitions.Count == 0 ? "nema" : string.Join(", ", transitions.TakeLast(5));
 		}
 
+		/// <summary>
+		/// Novi redovi svih log fajlova sesije, redom poslednjeg upisa. Klijent ne piše uvek u isti fajl: posle ponoći Serilog
+		/// (rollingInterval Day) nastavlja u fajlu sa sledećim datumom, druga instanca piše u „_001“, a ime sadrži LockerId, pa
+		/// v4 nepodešen kiosk (prazna oznaka) piše u drugi fajl, a posle njega podešen opet u prvi. Sandbox je nov za svaki
+		/// test, pa su svi fajlovi ove sesije.
+		/// </summary>
 		private void Refresh()
 		{
-			_file ??= FindLogFile();
-			if (_file == null) {
+			if (!Directory.Exists(_logDirectory)) {
 				return;
 			}
-			ReadNewLines();
-			// Serilog (rollingInterval Day) posle ponoći nastavlja u novom fajlu, sa sledećim datumom u imenu — test koji
-			// prelazi ponoć inače ne bi video ništa posle nje. Nov fajl nastaje tek kad je stari zatvoren, pa se stari pre
-			// prelaska dočita do kraja.
-			while (NextLogFile() is { } next) {
-				ReadNewLines();
-				_file = next;
-				_position = 0;
-				ReadNewLines();
+			foreach (var file in Directory.EnumerateFiles(_logDirectory, "log-*.txt")
+										.OrderBy(File.GetLastWriteTimeUtc)
+										.ThenBy(Path.GetFileName, StringComparer.Ordinal)) {
+				ReadNewLines(file);
 			}
 		}
 
-		private void ReadNewLines()
+		private void ReadNewLines(string file)
 		{
 			// Čitaju se sirovi bajtovi, a kursor se pomera samo do poslednjeg završenog reda ('\n'). Klijent piše
 			// istovremeno: ono što stigne posle čitanja (ili nedovršen red / UTF-8 znak) ostaje za sledeći put, umesto
 			// da se kursor postavi na dužinu fajla i preskoči nepročitano.
-			using var stream = new FileStream(_file!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-			stream.Position = _position;
+			using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+			stream.Position = _positions.GetValueOrDefault(file);
 			var buffer = new MemoryStream();
 			stream.CopyTo(buffer);
 			var bytes = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
@@ -199,7 +199,7 @@ namespace TopPos.E2E.Tests.Infrastructure
 				return;
 			}
 			var complete = bytes[..(lastNewLine + 1)];
-			_position += complete.Length;
+			_positions[file] = _positions.GetValueOrDefault(file) + complete.Length;
 			if (complete.StartsWith(Encoding.UTF8.Preamble)) {
 				complete = complete[Encoding.UTF8.Preamble.Length..];
 			}
@@ -207,19 +207,6 @@ namespace TopPos.E2E.Tests.Infrastructure
 			_lines.AddRange(lines[..^1].Select(l => l.TrimEnd('\r')));	// poslednji element je prazan (posle '\n')
 		}
 
-		private string? FindLogFile()
-			=> Directory.Exists(_logDirectory)
-				? Directory.EnumerateFiles(_logDirectory, "log-*.txt").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
-				: null;
-
-		/// <summary>
-		/// Fajl posle trenutnog po imenu (datum yyyyMMdd u imenu; i Serilog-ov nastavak „_001" ide posle osnovnog imena).
-		/// </summary>
-		private string? NextLogFile()
-			=> Directory.EnumerateFiles(_logDirectory, "log-*.txt")
-						.Where(f => string.CompareOrdinal(Path.GetFileName(f), Path.GetFileName(_file)) > 0)
-						.OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal)
-						.FirstOrDefault();
 	}
 
 	public sealed record Transition(int Line, WorkflowState From, string Trigger, WorkflowState To)

@@ -195,6 +195,54 @@ namespace TopPos.E2E.Tests.Scenarios
 			},
 		};
 
+		/// <summary>
+		/// v4: nepodešen paketomat — šablon sa praznim LockerId-om i bez ostalih sekcija (pre konfiguracije sa portala) ili
+		/// mašina bez app-configuration.json (instalacija sa ISO-a). Kiosk ne izlazi sa greškom (uz Restart=always to bi bila
+		/// petlja), ne pokreće uređaje, server ni kanal ka Agentu i ne dira status.lock; čeka (duže od starog izlaza posle 15 s)
+		/// i, kad stigne prava konfiguracija, sam izlazi sa 0 (na uređaju ga servis tada ponovo pokreće). Ranije: šablon bez
+		/// sekcija → greška pokretanja; bez fajla → greška pokretanja.
+		/// </summary>
+		[SkippableTheory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public Task NotConfiguredLocker_WaitsUntilConfigurationArrives(bool withoutFile)
+			=> KioskSession.RunAsync($"{nameof(NotConfiguredLocker_WaitsUntilConfigurationArrives)}-{(withoutFile ? "bez-fajla" : "sablon")}", output, async kiosk => {
+				byte[]? statusBefore = null;
+				byte[]? statusWhileWaiting = null;
+				byte[]? statusAfter = null;
+				int mark = 0;
+
+				int exitCode = await kiosk.RestartClientNotConfiguredAsync(
+					withoutFile ? null : c => {
+						foreach (var section in c.Select(p => p.Key).Where(k => k != "Locker").ToList()) {
+							c.Remove(section);
+						}
+						c["Locker"] = new JsonObject { ["LockerId"] = "" };
+					},
+					beforeStart: () => {
+						statusBefore = ReadStatusBytes(kiosk);
+						mark = kiosk.Log.Mark();
+					},
+					whileWaiting: async waiting => {
+						await Task.Delay(TimeSpan.FromSeconds(17));
+						Assert.False(waiting.HasExited, "nepodešen kiosk mora da čeka, ne da izađe");
+						statusWhileWaiting = ReadStatusBytes(kiosk);
+					},
+					afterExit: () => statusAfter = ReadStatusBytes(kiosk));
+
+				Assert.Equal(0, exitCode);
+				Assert.Equal(statusBefore, statusWhileWaiting);
+				Assert.Equal(statusBefore, statusAfter);
+				int notReady = SingleLine(kiosk, mark, "Konfiguracija nije spremna");
+				int changed = kiosk.Log.FirstLineAfter(notReady, "Konfiguracija promenjena") ?? throw new E2EException("Nema reda „Konfiguracija promenjena“.");
+				// Od reda o nespremnoj konfiguraciji do izlaska zbog nove: ništa od uređaja, servera, Agenta ni status.lock-a.
+				foreach (var text in new[] { "Inicijalizacija aplikacije nije uspela", "Pokretanje: ", "Agent pipe: server pokrenut", "StatusSemaphore:",
+											 "Izlazak iz aplikacije: zatvaranje veze sa kontrolerom vrata." }) {
+					var line = kiosk.Log.FirstLineAfter(notReady, text);
+					Assert.True(line == null || line > changed, $"dok kiosk čeka konfiguraciju ne sme: „{text}“ (red {line}, promena {changed})");
+				}
+			});
+
 		private static int SingleLine(KioskSession kiosk, int mark, string text)
 		{
 			Assert.Single(kiosk.Log.LinesAfter(mark, text));

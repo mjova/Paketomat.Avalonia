@@ -7,6 +7,6 @@
   },
   "DefaultCourierCode": "K001",
   "CourierQrCodes": [ "PROBA-KURIR-QR" ],
-  "PaketomatId": "111",
+  "PaketomatId": "PROBA-1",
   "DoorCount": 48
 }

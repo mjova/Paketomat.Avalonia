@@ -534,6 +534,60 @@ namespace TopPos.E2E.Tests.Infrastructure
 			await StartClientAsync().ConfigureAwait(false);
 		}
 
+		/// <summary>
+		/// v4: restart sa konfiguracijom nepodešenog paketomata (<paramref name="unconfigure"/>: npr. prazan
+		/// <c>Locker.LockerId</c>, šablon pre prave konfiguracije sa portala; null = fajla nema). <paramref name="beforeStart"/>
+		/// posle izlaska starog procesa, pa novi proces do reda „Konfiguracija nije spremna“, pa <paramref name="whileWaiting"/>
+		/// (proces radi), pa se vraća prava konfiguracija i čeka da kiosk sam izađe (kao na uređaju, gde ga servis tada ponovo
+		/// pokrene). Zatim se klijent pokreće normalno, da opšte provere posle scenarija nađu kiosk na Start-u. Vraća izlazni
+		/// kod nepodešenog procesa.
+		/// </summary>
+		public async Task<int> RestartClientNotConfiguredAsync(Action<JsonObject>? unconfigure, Action beforeStart, Func<Process, Task> whileWaiting,
+																Action afterExit)
+		{
+			var old = _client ?? throw new E2EException("Klijent nije pokrenut.");
+			Trace($"restart klijenta sa nepodešenom konfiguracijom ({(unconfigure == null ? "bez fajla" : "izmenjen fajl")}), pid {old.Id}");
+			CloseClientWindow();
+			await WaitForClientExitAsync(old, "zahteva za gašenje").ConfigureAwait(false);
+			Ui.Dispose();
+
+			string configPath = Path.Combine(ClientDirectory, "app-configuration.json");
+			string original = File.ReadAllText(configPath);
+			int exitCode;
+			try {
+				if (unconfigure == null) {
+					File.Delete(configPath);
+				}
+				else {
+					var configuration = JsonNode.Parse(original)?.AsObject() ?? throw new E2EException("Konfiguracija klijenta nije JSON objekat.");
+					unconfigure(configuration);
+					File.WriteAllText(configPath, configuration.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+				}
+				beforeStart();
+
+				int logMark = Log.Mark();
+				var waiting = StartClientProcess();
+				int waitingId = waiting.Id;	// posle izlaska proces je oslobođen
+				await this.WaitForLogLineAsync("Konfiguracija nije spremna", logMark, __clientStartTimeout).ConfigureAwait(false);
+				Trace($"klijent (pid {waitingId}) čeka konfiguraciju");
+				await whileWaiting(waiting).ConfigureAwait(false);
+
+				// Upis kao Agent: privremeni fajl, pa zamena.
+				string temporary = configPath + ".novo";
+				File.WriteAllText(temporary, original);
+				File.Move(temporary, configPath, overwrite: true);
+				Trace("prava konfiguracija vraćena — kiosk treba sam da izađe");
+				exitCode = await WaitForClientExitAsync(waiting, "promene konfiguracije").ConfigureAwait(false);
+				Trace($"nepodešen klijent (pid {waitingId}) izašao sa {exitCode}");
+			}
+			finally {
+				File.WriteAllText(configPath, original);
+			}
+			afterExit();
+			await StartClientAsync().ConfigureAwait(false);
+			return exitCode;
+		}
+
 		/// <summary>Uredno gašenje dok se klijent pokreće: Windows čeka glavni prozor (nastaje pre pokretanja kioska), Linux SIGTERM.</summary>
 		private async Task CloseDuringStartupAsync(Process client)
 		{
@@ -554,7 +608,8 @@ namespace TopPos.E2E.Tests.Infrastructure
 			}
 		}
 
-		private async Task WaitForClientExitAsync(Process client, string after)
+		/// <summary>Čeka izlazak klijenta i oslobađa proces; vraća izlazni kod.</summary>
+		private async Task<int> WaitForClientExitAsync(Process client, string after)
 		{
 			try {
 				using var cts = new CancellationTokenSource(__exitTimeout);
@@ -563,11 +618,13 @@ namespace TopPos.E2E.Tests.Infrastructure
 			catch (OperationCanceledException) {
 				throw new E2EException($"Klijent (pid {client.Id}) nije izašao za {__exitTimeout.TotalSeconds:0} s posle {after}.");
 			}
+			int exitCode = client.ExitCode;
 			_processes.RemoveAll(p => ReferenceEquals(p.Process, client));
 			client.Dispose();
 			if (ReferenceEquals(_client, client)) {
 				_client = null;
 			}
+			return exitCode;
 		}
 
 		/// <summary>

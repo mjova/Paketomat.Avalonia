@@ -50,7 +50,12 @@ sudo ./install.sh --config /putanja/app-configuration.json [--kiosk-boot]
 - instalirano izdanje ne prepisuje. Novo izdanje kopira u privremeni folder pa ga preimenuje, a `current` menja atomski,
   pa prekinuta instalacija ne ostavlja `current` na nepotpunom izdanju;
 - postojeću konfiguraciju ne menja. `app-configuration.json` upisuje samo uz `--config` (prava 640, grupa `toppos`: u
-  njoj su lozinke i ključevi POS-a), a `serilog.json` samo ako ga nema;
+  njoj su lozinke i ključevi POS-a), a `serilog.json` samo ako ga nema. **Nepodešen paketomat** — nema
+  `app-configuration.json` (instalacija sa ISO-a) ili je `Locker.LockerId` prazan (šablon pre prave konfiguracije sa
+  portala; ostale sekcije ne moraju postojati): kiosk javi „Konfiguracija nije spremna“ u logu (fajl
+  `log-nepodesen-…`) i na ekranu i čeka, bez uređaja, servera, kanala ka Agentu i `status.lock`. Kad se fajl promeni
+  (upis Agenta, `podesi-kiosk.sh`), kiosk izlazi sa 0, a servis ga (`Restart=always`) za 2 s pokreće sa novom
+  konfiguracijom; Agentu je dovoljan upis. Restart petlje nema;
 - maskira `sleep`, `suspend`, `hibernate` i `hybrid-sleep`. Na Debian VM-u je KDE uspavao gosta usred rada kioska;
 - bez `--kiosk-boot` desktop ostaje, a servis se ručno pokreće sa `sudo systemctl start toppos-kiosk` (prelazi na
   tty1). Sa `--kiosk-boot` poziva `boot-mode.sh kiosk`.

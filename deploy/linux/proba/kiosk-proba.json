@@ -21,7 +21,7 @@
     "ShowLockerIdQrCode": true
   },
   "Locker": {
-    "LockerId": "111",
+    "LockerId": "PROBA-1",
     "LockerBoxCount": 48,
     "ServiceDoorNumber": 3,
     "ServiceDoorCode": "9999999",

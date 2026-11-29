@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Flatsoft.Common;
@@ -86,8 +87,22 @@ namespace TopPos.Kiosk.UI
 
 		private async Task StartCoreAsync()
 		{
-			var appConfiguration = Utility.ReadConfiguration<AppConfiguration>(ConfigFile("app-configuration.json"), out var exception) ??
-									throw new Exception("Citanje konfiguracije nije uspelo.", exception);
+			string configPath = ConfigFile("app-configuration.json");
+			// v4: nepodešen paketomat — nema konfiguracije (instalacija sa ISO-a, pre portala) ili je oznaka prazna (šablon) —
+			// prepoznaje se pre provere sekcija: šablon ne mora da ih ima, a izlaz sa greškom bi uz Restart=always bio petlja.
+			// Otisak pre čitanja: upis koji stigne posle njega (i pre praćenja) se vidi kao promena, ne kao početno stanje.
+			string? configFingerprint = ConfigurationFingerprint(configPath);
+			var appConfiguration = File.Exists(configPath)
+				? Utility.ReadConfiguration<AppConfiguration>(configPath, out var exception) ?? throw new Exception("Citanje konfiguracije nije uspelo.", exception)
+				: null;
+			if (appConfiguration == null) {
+				WaitForConfiguration(configPath, configFingerprint, $"nema {configPath}");
+				return;
+			}
+			if (appConfiguration.Locker is { } locker && AppConfiguration.IsUnconfiguredLockerId(locker.LockerId)) {
+				WaitForConfiguration(configPath, configFingerprint, "Locker.LockerId je prazan");
+				return;
+			}
 
 			// Obavezne sekcije se validiraju, a opcione (koje starije konfiguracije nemaju) dobijaju podrazumevane vrednosti.
 			var defaultedConfigSections = appConfiguration.NormalizeAndValidate();
@@ -108,37 +123,10 @@ namespace TopPos.Kiosk.UI
 			}
 #endif
 
-			// Kontekst pre loga: upisuje se na početku svakog log fajla.
 			var appContext = CreateApplicationContext(appConfiguration);
-			SerilogHooks.RollingFileHeaderWriter.ApplicationContext = appContext;
-			// Referencirano iz serilog.json
-			Environment.SetEnvironmentVariable("TOPPOS_LOGFILE_TAG", $"{appContext.LockerConfiguration.LockerId}-{appContext.GitHash?[^Math.Min(16, appContext.GitHash.Length)..]}");
-			Environment.SetEnvironmentVariable("TOPPOS_LOG_DIR", _paths.LogDirectory);
-
-			_singleInstance = PlatformServices.SingleInstanceGuard.TryAcquire();
-
-			var serilogLogger = CreateSerilogLogger();
-			Log.Logger = serilogLogger;
-
-			if (_singleInstance == null) {
-				Log.Warning("Druga instanca aplikacije je pokusala da se pokrene. Gasi se.");
-				Log.CloseAndFlush();
-				_startupFailed = true;
-				lifetime.Shutdown(0);
+			if (!StartLogging(appContext, appConfiguration.Locker.LockerId)) {
 				return;
 			}
-
-			Log.Information("Inicijalizacija.");
-
-			// systemd stop (SIGTERM) i Ctrl+C: uredan izlazak na UI niti, kao kraj Windows sesije u v2. v4: od početka — provere
-			// uređaja (skener i POS do 10 s, PenPOS do 30 s) i pravljenje zvuka čekaju van UI niti, a signal pre prijave bi
-			// ugasio proces bez završnog upisa u status.lock.
-			_shutdownSignal = new ShutdownSignal(signal => Dispatcher.UIThread.Post(() => {
-				Log.Information("Signal {Signal}: gašenje programa.", signal);
-				lifetime.Shutdown(0);
-			}));
-			Log.Information("Folderi: program {Program}, konfiguracija {Configuration}, stanje {State}, logovi {Logs}.",
-							_paths.ProgramDirectory, _paths.ConfigurationDirectory, _paths.StateDirectory, _paths.LogDirectory);
 			if (defaultedConfigSections.Count > 0) {
 				Log.Warning("Konfiguracija: sekcije [{Sections}] ne postoje u app-configuration.json (verovatno starija konfiguracija) — koriste se podrazumevane vrednosti.",
 							string.Join(", ", defaultedConfigSections));
@@ -150,7 +138,7 @@ namespace TopPos.Kiosk.UI
 				throw new Exception($"Neispravan broj pretinaca u konfiguraciji: {appConfiguration.Locker.LockerBoxCount}. {boxCountError}");
 			}
 
-			var loggerFactory = new SerilogLoggerFactory(serilogLogger);
+			var loggerFactory = new SerilogLoggerFactory(Log.Logger);
 			ILogger microsoftLogger = loggerFactory.CreateLogger(string.Empty);
 			_logger = microsoftLogger;
 
@@ -502,7 +490,105 @@ namespace TopPos.Kiosk.UI
 			}
 		}
 
-		private ApplicationContext CreateApplicationContext(AppConfiguration configuration)
+		/// <summary>
+		/// Log (zaglavlje fajla iz <paramref name="appContext"/>, oznaka paketomata u imenu fajla), jedna instanca i prijava
+		/// signala za gašenje. False: druga instanca, gašenje je pokrenuto.
+		/// </summary>
+		private bool StartLogging(ApplicationContext appContext, string logTag)
+		{
+			// Kontekst pre loga: upisuje se na početku svakog log fajla.
+			SerilogHooks.RollingFileHeaderWriter.ApplicationContext = appContext;
+			// Referencirano iz serilog.json
+			Environment.SetEnvironmentVariable("TOPPOS_LOGFILE_TAG", $"{logTag}-{appContext.GitHash?[^Math.Min(16, appContext.GitHash.Length)..]}");
+			Environment.SetEnvironmentVariable("TOPPOS_LOG_DIR", _paths.LogDirectory);
+
+			_singleInstance = PlatformServices.SingleInstanceGuard.TryAcquire();
+
+			Log.Logger = CreateSerilogLogger();
+
+			if (_singleInstance == null) {
+				Log.Warning("Druga instanca aplikacije je pokusala da se pokrene. Gasi se.");
+				Log.CloseAndFlush();
+				_startupFailed = true;
+				lifetime.Shutdown(0);
+				return false;
+			}
+
+			Log.Information("Inicijalizacija.");
+
+			// systemd stop (SIGTERM) i Ctrl+C: uredan izlazak na UI niti, kao kraj Windows sesije u v2. v4: od početka — provere
+			// uređaja (skener i POS do 10 s, PenPOS do 30 s) i pravljenje zvuka čekaju van UI niti, a signal pre prijave bi
+			// ugasio proces bez završnog upisa u status.lock.
+			_shutdownSignal = new ShutdownSignal(signal => Dispatcher.UIThread.Post(() => {
+				Log.Information("Signal {Signal}: gašenje programa.", signal);
+				lifetime.Shutdown(0);
+			}));
+			Log.Information("Folderi: program {Program}, konfiguracija {Configuration}, stanje {State}, logovi {Logs}.",
+							_paths.ProgramDirectory, _paths.ConfigurationDirectory, _paths.StateDirectory, _paths.LogDirectory);
+			return true;
+		}
+
+		/// <summary>
+		/// v4: nepodešen paketomat. Bez uređaja, servera, kanala ka Agentu i status.lock: poruka na ekranu i čekanje da se
+		/// konfiguracija promeni (upis Agenta posle portala, podesi-kiosk.sh). Tada izlazak sa 0, a servis (Restart=always)
+		/// pokreće kiosk sa novom konfiguracijom — Agentu je dovoljan upis, bez restarta. Na Windows-u kiosk posle toga ne
+		/// pokreće niko (flota je uvek podešena; nadzor procesa je F7).
+		/// </summary>
+		/// <param name="initialFingerprint">Otisak iz trenutka odluke (<see cref="ConfigurationFingerprint"/>).</param>
+		private void WaitForConfiguration(string configPath, string? initialFingerprint, string reason)
+		{
+			if (!StartLogging(CreateApplicationContext(null), "nepodesen")) {
+				return;
+			}
+			Log.Warning("Konfiguracija nije spremna ({Reason}): nepodešen paketomat. Kiosk ne pokreće uređaje, server ni kanal ka Agentu i čeka promenu konfiguracije; tada izlazi, a servis ga ponovo pokreće.",
+						reason);
+			window.ShowStartupMessage("Paketomat još nije podešen: čeka se konfiguracija.");
+			_startupCompleted = true;
+			_ = WatchConfigurationAsync(configPath, initialFingerprint);
+		}
+
+		// Na UI niti (nastavci posle await-a), svake 2 s. Nečitljiv fajl (npr. zaključan) se preskače; nečitljiv početni otisak
+		// se razlikuje od svakog pravog, pa prvo uspešno čitanje znači izlazak (najviše jedan restart viška).
+		private async Task WatchConfigurationAsync(string configPath, string? initialFingerprint)
+		{
+			using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+			while (await timer.WaitForNextTickAsync()) {
+				if (_shutdownStarted) {
+					return;
+				}
+				string? current = ConfigurationFingerprint(configPath);
+				if (current == UnreadableConfiguration) {
+					continue;
+				}
+				if (current != initialFingerprint) {
+					Log.Information("Konfiguracija promenjena ({File}): izlazak, servis pokreće kiosk sa novom konfiguracijom.", configPath);
+					lifetime.Shutdown(0);
+					return;
+				}
+			}
+		}
+
+		private const string UnreadableConfiguration = "?";
+
+		/// <summary>
+		/// v4: SHA-256 konfiguracije; null kad fajla nema, <see cref="UnreadableConfiguration"/> kad se ne može pročitati.
+		/// Čita uz deljenje upisa i brisanja, da ne smeta zameni fajla (Agent: privremeni fajl, pa preimenovanje).
+		/// </summary>
+		private static string? ConfigurationFingerprint(string path)
+		{
+			try {
+				using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+				return Convert.ToHexString(SHA256.HashData(stream));
+			}
+			catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
+				return null;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+				return UnreadableConfiguration;
+			}
+		}
+
+		private ApplicationContext CreateApplicationContext(AppConfiguration? configuration)
 		{
 			var entryAssembly = Assembly.GetEntryAssembly()!;
 			// Sadržaj paketomat.ver (uz program) se ispisuje iza imena programa u zagradama.
@@ -517,10 +603,10 @@ namespace TopPos.Kiosk.UI
 				ApplicationVersion = entryAssembly.GetName().Version!.ToString(),
 				GitHash = entryAssembly.GetCustomAttribute<GitHashAttribute>()?.Hash ?? "unknown",
 				NetFrameworkDescription = RuntimeInformation.FrameworkDescription,
-				LockerConfiguration = configuration.Locker,
-				TopPosServiceConfiguration = configuration.TopPosService,
-				PosClientConfiguration = configuration.PosTerminal,
-				BarcodeScannerConfiguration = configuration.BarcodeScanner
+				LockerConfiguration = configuration?.Locker,
+				TopPosServiceConfiguration = configuration?.TopPosService,
+				PosClientConfiguration = configuration?.PosTerminal,
+				BarcodeScannerConfiguration = configuration?.BarcodeScanner
 			};
 		}
 

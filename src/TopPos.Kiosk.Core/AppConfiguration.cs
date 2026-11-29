@@ -47,6 +47,13 @@ namespace TopPos.Kiosk
 		/// Vraća imena sekcija koje su popunjene podrazumevanim vrednostima, da bi pozivalac mogao da
 		/// upiše upozorenje u log (drift se vidi, ne skriva se).
 		/// </summary>
+		/// <summary>
+		/// v4: oznaka nepodešenog paketomata — prazna (šablon konfiguracije pre prave sa portala). Takva mašina se ne javlja
+		/// serveru: oznaka pravog paketomata u šablonu bi se predstavila kao taj paketomat. "0" nije posebna vrednost: discovery
+		/// je prima kao svaku nepraznu oznaku.
+		/// </summary>
+		public static bool IsUnconfiguredLockerId(string? lockerId) => string.IsNullOrWhiteSpace(lockerId);
+
 		public IReadOnlyList<string> NormalizeAndValidate()
 		{
 			var missingRequired = new List<string>();
@@ -308,5 +315,3 @@ namespace TopPos.Kiosk
 		public string DeactivationCodeWithLocker { get; set; } = default!;
 	}
 }
-
-

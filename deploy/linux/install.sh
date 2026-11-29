@@ -122,7 +122,7 @@ if [ -f "$etc/app-configuration.json" ]; then
 	chown root:toppos "$etc/app-configuration.json"
 	chmod 640 "$etc/app-configuration.json"
 else
-	echo "UPOZORENJE: nema $etc/app-configuration.json — kiosk neće startovati dok se ne doda (--config)." >&2
+	echo "Napomena: nema $etc/app-configuration.json — kiosk čeka konfiguraciju (poruka na ekranu) i sam se ponovo pokreće kad stigne (Agent, podesi-kiosk.sh ili --config)." >&2
 fi
 
 install -m 644 toppos-kiosk.service /etc/systemd/system/toppos-kiosk.service

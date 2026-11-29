@@ -32,21 +32,28 @@ namespace TopPos.Kiosk.Logging
 				writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] {this.ApplicationContext.ApplicationName}{versionLabel} v{this.ApplicationContext.ApplicationVersion} {this.ApplicationContext.GitHash} {{  }}");
 				writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] .NET runtime: {this.ApplicationContext.NetFrameworkDescription} {{  }}");
 
-				string controller = this.ApplicationContext.LockerConfiguration.ControllerType;
-				if (controller == LockControllerTypes.Serial) {
-					controller += $" (COM port: {this.ApplicationContext.LockerConfiguration.ComPort})";
-				}
-				else if (controller == LockControllerTypes.NCU16L) {
-					controller += $" (Addr: {this.ApplicationContext.LockerConfiguration.TcpController})";
+				// v4: nepodešen paketomat (KioskHost čeka konfiguraciju) nema sekcija uređaja.
+				if (this.ApplicationContext is { LockerConfiguration: { } locker, BarcodeScannerConfiguration: { } scanner,
+												PosClientConfiguration: { } pos, TopPosServiceConfiguration: { } service }) {
+					string controller = locker.ControllerType;
+					if (controller == LockControllerTypes.Serial) {
+						controller += $" (COM port: {locker.ComPort})";
+					}
+					else if (controller == LockControllerTypes.NCU16L) {
+						controller += $" (Addr: {locker.TcpController})";
+					}
+					else {
+						controller += $" (UNKNOWN)";
+					}
+
+					writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] Paketomat: {locker.LockerId}, Broj pozicija: {locker.LockerBoxCount}, {controller} {{  }}");
+					writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] Barkod skener: COM port: [{scanner.ComPort}], CRLF terminacija: {scanner.CarriageReturnBarcodeTermination} {{  }}");
+					writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] POS: Instaliran: {pos.TerminalInstalled}, COM port: [{pos.ComPort}], IP: {pos.IpAddress} {{  }}");
+					writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] TopPos servis: {service.BaseUrl}, Heartbeat: {service.HeartbeatFrequency} {{  }}");
 				}
 				else {
-					controller += $" (UNKNOWN)";
+					writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] Paketomat: nepodešen (konfiguracija nije spremna) {{  }}");
 				}
-
-				writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] Paketomat: {this.ApplicationContext.LockerConfiguration.LockerId}, Broj pozicija: {this.ApplicationContext.LockerConfiguration.LockerBoxCount}, {controller} {{  }}");
-				writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] Barkod skener: COM port: [{this.ApplicationContext.BarcodeScannerConfiguration.ComPort}], CRLF terminacija: {this.ApplicationContext.BarcodeScannerConfiguration.CarriageReturnBarcodeTermination} {{  }}");
-				writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] POS: Instaliran: {this.ApplicationContext.PosClientConfiguration.TerminalInstalled}, COM port: [{this.ApplicationContext.PosClientConfiguration.ComPort}], IP: {this.ApplicationContext.PosClientConfiguration.IpAddress} {{  }}");
-				writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] TopPos servis: {this.ApplicationContext.TopPosServiceConfiguration.BaseUrl}, Heartbeat: {this.ApplicationContext.TopPosServiceConfiguration.HeartbeatFrequency} {{  }}");
 				writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} INF] -------------------------------------------------------------------------------------------------------- {{  }}");
 
 				_headerWrittenThisSession = true;

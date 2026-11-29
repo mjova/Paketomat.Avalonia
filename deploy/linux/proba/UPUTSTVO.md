@@ -62,7 +62,10 @@ U `kiosk-proba.json` se iz v2 prenose **samo** ova polja (ostalo u sekcijama ost
    na stalno ime POS-a (`/dev/serial/by-id/...`, umesto `COMx`).
 2. `BarcodeScanner.ComPort`, sa `PortName` = stalno ime skenera.
 3. Ostalo ne menjati. `PosTerminal.InputV2.AmountCurrency` mora ostati `941` (dinar), jer ekran prikazuje RSD. Adrese
-   su lokalni simulatori, paketomat 111, PenPOS isključen.
+   su lokalni simulatori, paketomat `PROBA-1` (oznaka koja ne postoji u floti: agent je javlja serveru, a server odbija
+   oznaku pravog paketomata), PenPOS isključen. Svaka probna mašina sa agentom dobija svoju oznaku (`PROBA-2`…), istu u
+   `kiosk-proba.json` i `server.json`: portal pamti kojoj mašini je oznaka dodeljena i odbija je na drugoj, i kad prva više
+   ne radi.
 
 Konfiguracija se kopira u program pri svakom pokretanju, pa se menja samo ovde. Ako POS ne radi, za drugi pokušaj se može
 uključiti log POS biblioteke (`PosTerminal.Logging.Enabled` i `Detailed` na `true`, log u `logovi-kiosk/ECR`). Taj log

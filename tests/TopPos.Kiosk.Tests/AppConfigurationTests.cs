@@ -135,5 +135,17 @@ namespace TopPos.Kiosk.Tests
 			config.NormalizeAndValidate();
 			Assert.Null(config.PosTerminal.InputV2);
 		}
+
+		/// <summary>v4: nepodešen paketomat (šablon pre konfiguracije sa portala) — prazna oznaka; ostale (i "0") su oznake.</summary>
+		[Theory]
+		[InlineData(null, true)]
+		[InlineData("", true)]
+		[InlineData("  ", true)]
+		[InlineData("0", false)]
+		[InlineData("111", false)]
+		[InlineData("DX000111", false)]
+		[InlineData("00", false)]
+		public void Unconfigured_locker_id(string? lockerId, bool unconfigured)
+			=> Assert.Equal(unconfigured, AppConfiguration.IsUnconfiguredLockerId(lockerId));
 	}
 }
