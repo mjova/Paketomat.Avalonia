@@ -43,7 +43,7 @@ sudo ./install.sh --config /putanja/app-configuration.json [--kiosk-boot]
 | Logovi (kiosk, `ECR/`) | `/var/log/toppos-kiosk` (`LogsDirectory`); izlaz procesa u `journalctl -u toppos-kiosk` |
 
 `install.sh`:
-- instalira zavisnosti iz `paketi.txt` (`cage`, `xwayland`, `seatd`, `kbd` za `chvt`, `libvlc5`, `vlc-plugin-base`,
+- instalira zavisnosti iz `paketi.txt` (`cage`, `xwayland`, `seatd`, `kbd` za `chvt`, `procps` za `pgrep`, `libvlc5`, `vlc-plugin-base`,
   `libfontconfig1`, X11 biblioteke koje Avalonia učitava) i `libicuNN`, i uključuje `seatd.service`;
 - pravi sistemskog korisnika `toppos` sa grupama `dialout` (serijski uređaji), `audio` (zvuk preko ALSA) i grupom
   seatd-a (`seatd -g`, na Debianu `video`: ekran i touch);
@@ -81,24 +81,38 @@ Na Debian VM-u (VMware, `vmwgfx`) KDE posle povratka ostaje crn. KWin javlja „
 cage je prikaz držao preko seatd-a, a KWin se vraća preko logind-a. Pomaže prelazak na drugi VT i nazad, odjava ili
 restart. Na uređaju desktop ne radi pored kioska, pa ovo važi samo za probu pored desktopa.
 
-Vraćanje na prethodno izdanje: `sudo ln -sfn /opt/toppos-kiosk/releases/<staro> /opt/toppos-kiosk/current` i
-`sudo systemctl restart toppos-kiosk`. Čuvanje stanja pri nadogradnji i potpis paketa dolaze u F5.
+Vraćanje na prethodno izdanje, pod bravom instalacije (da ga istovremeno čišćenje ne obriše) i atomski:
+```
+sudo flock -w 120 /opt/toppos-kiosk/.install.lock sh -c 'r=/opt/toppos-kiosk/releases/<staro> && test -x "$r/TopPos.Kiosk" &&
+  ln -sfn "$r" /opt/toppos-kiosk/.current-new && mv -T /opt/toppos-kiosk/.current-new /opt/toppos-kiosk/current &&
+  systemctl restart toppos-kiosk'
+```
+Restart je pod bravom i samo posle uspešne zamene linka.
+Čuvanje stanja pri nadogradnji i potpis paketa dolaze u F5.
 
 ### Izdanja, brava i snimak Agenta
 
 Dogovor sa Linux Agentom (29.11.2026; snimak u agentu 1.4.17/1.4.18):
 - **Brava:** `/opt/toppos-kiosk/.install.lock` (folder je root 755, pa bravu ne može da drži `toppos`; ne `/run/lock`,
-  koji je 1777, ni `/run/toppos-kiosk`, koji nestaje sa servisom), ekskluzivni `flock(2)`. `install.sh` je drži za ceo
+  koji je 1777, ni `/run/toppos-kiosk`, koji nestaje sa servisom), fajl root 0600 (ko može da ga otvori, može i da drži
+  bravu), ekskluzivni `flock(2)`. `install.sh` je drži za ceo
   tok, uključujući čišćenje; čeka najviše 120 s, pa izlazi sa kodom **3** („zauzeto“). Agent drži istu bravu dok pravi
   ili vraća snimak (i dok instalira izdanje) i ne čeka u nedogled, nego odbija sa „instalacija u toku“.
 - **Snimci Agenta** pokazuju na izdanje po imenu foldera u `releases/` (izdanje se ne kopira). Agent posle svake promene
   snimaka atomski upisuje `/var/lib/paketomat-agent/snapshots/releases-in-use`: jedno ime foldera po redu, LF, bez
   praznih redova.
 - **Čišćenje** (`install.sh`, pod bravom, posle prebacivanja `current`) briše izdanja iz `releases/`, osim: novog,
-  prethodnog aktivnog (ručno vraćanje promenom linka) i svakog imena iz `releases-in-use`. Fajla nema = Agent nema
-  snimaka. Fajl koji ne može da se pročita, ili red koji nije ime foldera (`[A-Za-z0-9._-]`, ne `.` ni `..`, ni prazan
-  red): čišćenje se preskače — bolje višak izdanja na disku nego snimak bez programa. Linkovi i skriveni folderi
-  (`.staging-*`) se ne diraju.
+  prethodnog aktivnog (ručno vraćanje promenom linka) i svakog imena iz `releases-in-use`. Nema ni spiska ni opisa
+  snimaka (`snapshots.json`) = Agent nema snimaka. Opis postoji, a spisak ne (snimci agenta 1.4.17, pre prvog starta
+  novijeg), fajl koji ne može da se pročita, ili red koji nije ime foldera (`[A-Za-z0-9._-]`, ne `.` ni `..`, ni prazan
+  red): čišćenje se preskače — bolje višak izdanja na disku nego snimak bez programa. Čuva se i izdanje iz kog kiosk
+  upravo radi (`/proc/<pid>/exe` procesa `TopPos.Kiosk`; instalacija ne restartuje servis); ako se ono ne može utvrditi,
+  čišćenje se preskače. Linkovi i skriveni folderi (`.staging-*`) se ne diraju.
+- **Oznaka izdanja** je jedno ime `[A-Za-z0-9._-]+` (proveravaju `publish.sh` i `install.sh`). Ponovljena instalacija
+  istog paketa (isti sadržaj izdanja, npr. posle prekida) dovršava ostale korake; drugi sadržaj pod istom oznakom se
+  odbija.
+- **Prelaz sa starijeg Agenta:** Agent koji pravi ili vraća snimak bez ove brave (1.4.17) ne sme da radi tokom
+  `install.sh`; redosled nadogradnje (prvo Agent sa bravom) je na strani Agenta.
 
 ## Instalacija sa ISO-a (bez pitanja)
 

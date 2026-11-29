@@ -6,6 +6,8 @@ xwayland
 # ekran i ulaz bez logind sesije; chvt
 seatd
 kbd
+# pgrep (kiosk-session.sh gašenje, install.sh izdanje pokrenutog kiosk-a)
+procps
 # zvuk (LibVLC, dinamički, LGPL-2.1)
 libvlc5
 vlc-plugin-base

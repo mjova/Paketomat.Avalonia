@@ -41,6 +41,11 @@ if [ ${#label} -gt $max_label ]; then
 	echo "Oznaka izdanja $label ima ${#label} znakova (najviše $max_label): kraća --version." >&2
 	exit 2
 fi
+# Ime foldera izdanja i red u spisku snimaka Agenta (install.sh proverava isto).
+if ! [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]]; then
+	echo "Oznaka izdanja $label sme da ima samo [A-Za-z0-9._-]: druga --version." >&2
+	exit 2
+fi
 
 name="toppos-kiosk-$label-$rid"
 stage="artifacts/$name"
