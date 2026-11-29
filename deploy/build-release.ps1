@@ -6,6 +6,8 @@
 ###   .\deploy\build-release.ps1 -Increment none  (ista verzija ponovo)
 ###   .\deploy\build-release.ps1 -Version 4.0.0-proba -KeyPath test.key -PublicKeyPath test.pub   (proba: Installer\proba,
 ###                                 paketomat.ver se ne menja; sme -SkipWindows ili -SkipLinux)
+###   .\deploy\build-release.ps1 -Version 4.0.0-proba3-postinst -SkipWindows -ProbaKvar postinst   (proba Agenta: namerni
+###                                 kvar u .deb - zavisnost, postinst ili sporo; nikad za flotu)
 ###
 ### Rezultat (Installer\, van git-a):
 ###   yyyyMMdd_Paketomat_Setup_<ver>_windows.zip  - setup.exe + release-info.json + release-info.sig (za portal)
@@ -33,7 +35,10 @@ param(
 	# Git Bash (publish.sh); ne bash.exe iz System32, koji je WSL.
 	[string]$BashPath = "C:\Program Files\Git\bin\bash.exe",
 	[switch]$SkipWindows,
-	[switch]$SkipLinux
+	[switch]$SkipLinux,
+	# Proba Agenta (4c): Linux paket sa namernim kvarom - samo uz -Version sa "proba" i -SkipWindows.
+	[ValidateSet("", "zavisnost", "postinst", "sporo")]
+	[string]$ProbaKvar = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,6 +77,10 @@ $probe = [bool]$Version
 # Zvanicno izdanje uvek ima obe platforme (istorija i tag vaze za komplet); jedna platforma samo u probi.
 if (-not $probe -and ($SkipWindows -or $SkipLinux)) { throw "-SkipWindows/-SkipLinux samo uz -Version (proba)." }
 if ($SkipWindows -and $SkipLinux) { throw "-SkipWindows i -SkipLinux zajedno: nema sta da se gradi." }
+if ($ProbaKvar -and -not ($probe -and $Version -like "*proba*" -and $SkipWindows)) {
+	throw "-ProbaKvar samo uz -Version sa 'proba' i -SkipWindows (kvar je samo u Linux paketu)."
+}
+if ($ProbaKvar) { Write-Host "PROBA: Linux paket sa namernim kvarom '$ProbaKvar' - samo za probnu masinu." -ForegroundColor Yellow }
 # Proba ide u poseban folder: ne sme da prepise zvanicne pakete (isti broj, isti datum).
 if ($probe) { $outputDir = Join-Path $outputDir "proba" }
 if (-not $probe) {
@@ -134,7 +143,9 @@ try {
 		Step "Linux: publish linux-x64 i .deb"
 		Run $BashPath @("deploy/linux/publish.sh", "--release", $Version)
 		$stage = Join-Path $root "artifacts\toppos-kiosk-$Version-linux-x64"
-		Release @("deb", "--stage", $stage, "--out", $work)
+		$debArguments = @("deb", "--stage", $stage, "--out", $work)
+		if ($ProbaKvar) { $debArguments += @("--proba-kvar", $ProbaKvar) }
+		Release $debArguments
 		$deb = Join-Path $work "toppos-kiosk_${Version}_amd64.deb"
 		$publish += ,@($deb, (Join-Path $outputDir "deb"))
 		$publish += ,@((Package "linux" $deb "deb"), $outputDir)

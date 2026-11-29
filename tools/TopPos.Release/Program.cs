@@ -4,7 +4,7 @@ using TopPos.Release;
 using TopPos.Release.Deb;
 
 // Poziva ga deploy/build-release.ps1. Tri komande:
-//   deb     --stage <publish.sh stage> --out <folder> [--arch amd64|arm64]
+//   deb     --stage <publish.sh stage> --out <folder> [--arch amd64|arm64] [--proba-kvar zavisnost|postinst|sporo]
 //   package --platform windows|linux --installer <fajl> --version <oznaka> --key <privatni.pem> --out <zip>
 //           [--install-type exe|deb] [--git-commit <id>] [--git-branch <grana>] [--changes <fajl, red po promeni>]
 //   verify  --zip <zip> --public-key <javni.pem> --platform windows|linux
@@ -29,7 +29,17 @@ try {
 			string output = Required("out");
 			// Jedno vreme za sve unose, na sekundu: paket od istog ulaza je isti niz bajtova.
 			var timestamp = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-			var spec = KioskDebPackage.Create(stage, options.GetValueOrDefault("arch", "amd64"), timestamp);
+			var fault = options.GetValueOrDefault("proba-kvar") switch {
+				null => ProbeFault.None,
+				"zavisnost" => ProbeFault.MissingDependency,
+				"postinst" => ProbeFault.PostinstFails,
+				"sporo" => ProbeFault.PostinstSlow,
+				var other => throw new InvalidOperationException($"Nepoznat --proba-kvar: '{other}' (zavisnost, postinst, sporo)."),
+			};
+			var spec = KioskDebPackage.Create(stage, options.GetValueOrDefault("arch", "amd64"), timestamp, fault);
+			if (fault != ProbeFault.None) {
+				Console.Error.WriteLine($"PROBA: paket sa namernim kvarom {fault} - samo za probnu mašinu.");
+			}
 			Directory.CreateDirectory(output);
 			string target = Path.Combine(output, DebPackageBuilder.FileNameFor(spec.Control));
 			DebPackageBuilder.WriteToFile(target, spec);
@@ -80,7 +90,7 @@ string Required(string name) => options.TryGetValue(name, out var value) && !str
 static int Usage()
 {
 	Console.Error.WriteLine("""
-		TopPos.Release deb     --stage <dir> --out <dir> [--arch amd64|arm64]
+		TopPos.Release deb     --stage <dir> --out <dir> [--arch amd64|arm64] [--proba-kvar zavisnost|postinst|sporo]
 		TopPos.Release package --platform windows|linux --installer <fajl> --version <oznaka> --key <privatni.pem> --out <zip>
 		                       [--install-type exe|deb] [--git-commit <id>] [--git-branch <grana>] [--changes <fajl>]
 		TopPos.Release verify  --zip <zip> --public-key <javni.pem> --platform windows|linux

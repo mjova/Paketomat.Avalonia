@@ -109,5 +109,54 @@ namespace TopPos.Release.Tests
 		[Fact]
 		public void File_name_follows_dpkg_convention()
 			=> Assert.Equal("toppos-kiosk_4.0.3_amd64.deb", DebPackageBuilder.FileNameFor(KioskDebPackage.Create(_stage.FullName, "amd64", __timestamp).Control));
+
+		private (string Control, string Postinst) BuildProbe(ProbeFault fault)
+		{
+			Write("app/paketomat.ver", "4.0.0-proba3-postinst\n");
+			using var output = new MemoryStream();
+			DebPackageBuilder.Write(output, KioskDebPackage.Create(_stage.FullName, "amd64", __timestamp, fault));
+			var control = DebReader.ReadControl(output.ToArray());
+			return (control.Single(e => e.Name == "./control").Text, control.Single(e => e.Name == "./postinst").Text);
+		}
+
+		[Fact]
+		public void Probe_fault_is_refused_for_a_label_without_proba()
+			=> Assert.Throws<InvalidOperationException>(() => KioskDebPackage.Create(_stage.FullName, "amd64", __timestamp, ProbeFault.PostinstFails));
+
+		[Fact]
+		public void Probe_missing_dependency_is_added_to_depends()
+		{
+			var (control, postinst) = BuildProbe(ProbeFault.MissingDependency);
+
+			Assert.Contains("Depends: cage, seatd, procps, libicu76 | libicu74 | libicu72, toppos-ne-postoji\n", control);
+			Assert.DoesNotContain("exit 1", postinst);
+		}
+
+		[Fact]
+		public void Probe_postinst_fails_before_install_sh()
+		{
+			var (_, postinst) = BuildProbe(ProbeFault.PostinstFails);
+
+			Assert.True(postinst.IndexOf("exit 1", StringComparison.Ordinal) < postinst.IndexOf("install.sh --deb", StringComparison.Ordinal));
+		}
+
+		[Fact]
+		public void Probe_slow_postinst_sleeps_then_runs_install_sh()
+		{
+			var (control, postinst) = BuildProbe(ProbeFault.PostinstSlow);
+
+			Assert.True(postinst.IndexOf("sleep 120", StringComparison.Ordinal) < postinst.IndexOf("install.sh --deb", StringComparison.Ordinal));
+			Assert.DoesNotContain("exit 1", postinst);
+			Assert.DoesNotContain(KioskDebPackage.MissingDependency, control);
+		}
+
+		[Fact]
+		public void Without_fault_postinst_has_no_probe_lines()
+		{
+			var (control, postinst) = BuildProbe(ProbeFault.None);
+
+			Assert.DoesNotContain("PROBA", postinst);
+			Assert.DoesNotContain(KioskDebPackage.MissingDependency, control);
+		}
 	}
 }
