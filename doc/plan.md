@@ -213,8 +213,10 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [x] Prva nadogradnja kroz portal i Agenta (4c, agent 1.4.20) na Kiosk4-Linux 29.11.2026: paket `4.0.0-proba` (pravi
       ključ), snimak, `ShutdownApplication` (izlaz 0,4 s), `apt-get install --reinstall`, novi PID potvrđen kanalom, kiosk
       do Ready; čišćenje je sačuvalo izdanje iz snimka Agenta
-- [ ] Nadogradnja i vraćanje (ekvivalent `LockerStation.snapshot`) koje čuva redove potvrda i stanje — vraćanje iz
-      snimka Agenta još nije probano
+- [x] Vraćanje snimka Agenta na Kiosk4-Linux 29.11.2026: snimak sa starijim izdanjem, `ShutdownApplication` (0,2 s),
+      `current` i konfiguracija iz snimka, novi PID potvrđen, kiosk do Ready; dpkg posle toga i dalje prijavljuje
+      poslednji paket (`doc/deploy-linux.md`)
+- [ ] Nadogradnja i vraćanje čuvaju redove potvrda i stanje (proveriti na pravom poslu u redu potvrda)
 - [ ] Logovanje (Serilog putanje, Seq)
 - [x] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a
       iz flote i stanje „konfiguracija nije spremna“ bez restart petlje; oznaka izdanja najviše 32 znaka; čišćenje

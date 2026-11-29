@@ -113,6 +113,12 @@ Dogovor sa Linux Agentom (29.11.2026; snimak u agentu 1.4.17/1.4.18):
   odbija.
 - **Prelaz sa starijeg Agenta:** Agent koji pravi ili vraća snimak bez ove brave (1.4.17) ne sme da radi tokom
   `install.sh`; redosled nadogradnje (prvo Agent sa bravom) je na strani Agenta.
+- **Posle vraćanja snimka dpkg ne odgovara aktivnom izdanju** (proba na Kiosk4-Linux 29.11.2026): snimak vraća `current`
+  i kopije konfiguracije, ali ne i dpkg, pa `dpkg-query -W toppos-kiosk` i dalje prijavljuje poslednji instaliran paket.
+  Aktivno izdanje je ono iz `current/paketomat.ver`. Ponovna instalacija tog paketa (`apt-get install --reinstall`,
+  `dpkg-reconfigure toppos-kiosk`) ponovo prebacuje `current` na njegovo izdanje: Agent tako može ponovo da ponudi isto
+  izdanje (poredi `current`), a izdanje starije od onog koje vidi dpkg odbija — povratak na starije ide samo kroz
+  snimak, ne kroz paket.
 
 ## Instalacija sa ISO-a (bez pitanja)
 
