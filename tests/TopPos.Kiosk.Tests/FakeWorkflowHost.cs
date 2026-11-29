@@ -33,8 +33,10 @@ namespace TopPos.Kiosk.Tests
 				},
 				BarcodeScanner = new BarcodeScannerConfiguration { ComPort = new ComPortConfiguration { PortName = "COM_TEST_NONE" } }
 			};
+			// RequestTimeout kraći od prve Polly pauze za 5xx (2 s): sa 2000 su se dva tajmera trkala, pa je pod opterećenjem
+			// (Debian, pun E2E 29.11.2026) Polly povremeno poslao još jedan zahtev (3 potvrde umesto 2). Stub odgovara odmah.
 			ServiceClient = new TopPosServiceClient(
-				new TopPosServiceConfiguration { BaseUrl = baseUrl, PathPrefix = "api", RequestTimeout = 2000, DisableHeartbeats = true },
+				new TopPosServiceConfiguration { BaseUrl = baseUrl, PathPrefix = "api", RequestTimeout = 1500, DisableHeartbeats = true },
 				"111", null, CancellationToken.None);
 			PaymentConfirmationFile = Path.Combine(directory, "PaymentConfirmations.json");
 			PaymentConfirmationSender = new PaymentConfirmationSender(

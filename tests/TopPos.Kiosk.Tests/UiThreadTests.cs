@@ -14,24 +14,41 @@ namespace TopPos.Kiosk.Tests
 	[Collection(nameof(UiThreadCollection))]
 	public sealed class UiThreadTests : IDisposable
 	{
+		/// <summary>
+		/// Red objava sa niti koja je objavila. Pozadinski posao ranijih testova (tajmeri, Polly pauze) može da objavi i posle
+		/// njihovog kraja, dok je ovaj dispečer postavljen (Debian 29.11.2026: 3 objave umesto 2), pa testovi gledaju samo
+		/// objave sa svoje niti kad je izvor na njoj.
+		/// </summary>
 		private sealed class QueueDispatcher : IUiDispatcher
 		{
-			public readonly List<Action> Posted = new();
+			public readonly List<(int Thread, Action Action)> Posted = new();
 			public bool OnUiThread { get; set; }
 			public int Invoked { get; private set; }
 			public bool CheckAccess() => OnUiThread;
 			public void Invoke(Action action) { Invoked++; action(); }
-			public void Post(Action action) { lock (Posted) { Posted.Add(action); } }
+			public void Post(Action action) { lock (Posted) { Posted.Add((Environment.CurrentManagedThreadId, action)); } }
 			public void WaitWithMessagePump(Task task) => task.ContinueWith(_ => { }, TaskScheduler.Default).Wait();
-			public void RunPosted()
+
+			public int PostedFromThisThread()
 			{
-				List<Action> actions;
 				lock (Posted) {
-					actions = Posted.ToList();
+					return Posted.Count(p => p.Thread == Environment.CurrentManagedThreadId);
+				}
+			}
+
+			/// <summary>Izvršava objave redom; <paramref name="thisThreadOnly"/>: samo one sa tekuće niti (ostale se odbacuju).</summary>
+			public void RunPosted(bool thisThreadOnly = false)
+			{
+				List<(int Thread, Action Action)> posted;
+				lock (Posted) {
+					posted = Posted.ToList();
 					Posted.Clear();
 				}
-				foreach (var action in actions) {
-					action();
+				int thread = Environment.CurrentManagedThreadId;
+				foreach (var (from, action) in posted) {
+					if (!thisThreadOnly || from == thread) {
+						action();
+					}
 				}
 			}
 		}
@@ -60,8 +77,8 @@ namespace TopPos.Kiosk.Tests
 			vm.Value = 2;
 
 			Assert.Empty(raised);
-			Assert.Equal(2, _dispatcher.Posted.Count);
-			_dispatcher.RunPosted();
+			Assert.Equal(2, _dispatcher.PostedFromThisThread());
+			_dispatcher.RunPosted(thisThreadOnly: true);
 			Assert.Equal(["Value=2", "Value=2"], raised);	// getter čita najnoviju vrednost, kao WPF binding
 		}
 
@@ -76,7 +93,7 @@ namespace TopPos.Kiosk.Tests
 			vm.Value = 1;
 
 			Assert.Equal(1, raised);
-			Assert.Empty(_dispatcher.Posted);
+			Assert.Equal(0, _dispatcher.PostedFromThisThread());
 		}
 
 		[Fact]
@@ -98,7 +115,7 @@ namespace TopPos.Kiosk.Tests
 			command.RaiseCanExecuteChanged();
 
 			Assert.Equal(0, raised);
-			_dispatcher.RunPosted();
+			_dispatcher.RunPosted(thisThreadOnly: true);
 			Assert.Equal(1, raised);
 		}
 
@@ -113,7 +130,7 @@ namespace TopPos.Kiosk.Tests
 			Assert.True(SpinWait.SpinUntil(() => { lock (_dispatcher.Posted) { return _dispatcher.Posted.Count > 0; } }, TimeSpan.FromSeconds(5)));
 			timer.Stop();
 			Thread.Sleep(50);
-			_dispatcher.RunPosted();
+			_dispatcher.RunPosted(thisThreadOnly: false);	// objava tajmera je sa njegove niti
 
 			Assert.Equal(0, ticks);
 		}
