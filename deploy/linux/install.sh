@@ -37,6 +37,17 @@ prefix=/opt/toppos-kiosk
 release="$prefix/releases/$label"
 etc=/etc/toppos-kiosk
 
+# Brava instalacije (dogovor sa Agentom, doc/deploy-linux.md „Izdanja, brava i snimak Agenta“): ista brava drži Agent dok
+# pravi ili vraća snimak (i instalira izdanje), da snimak ne nastane usred instalacije. Folder je root 755, pa bravu ne
+# može da drži toppos. Za ceo tok, uključujući čišćenje.
+mkdir -p "$prefix"
+chmod 755 "$prefix"
+exec 9> "$prefix/.install.lock"
+if ! flock -w 120 9; then
+	echo "Instalacija nije moguća: brava $prefix/.install.lock je zauzeta (Agent pravi ili vraća snimak, ili druga instalacija)." >&2
+	exit 3
+fi
+
 # Instalirano izdanje se ne prepisuje (servis ga možda koristi); provera pre bilo kakve izmene sistema.
 if [ -e "$release" ]; then
 	echo "Izdanje $label je već instalirano ($release). Novi paket ima novu oznaku (publish.sh)." >&2
@@ -103,6 +114,7 @@ chmod 755 "$staging" "$staging/TopPos.Kiosk" "$staging/kiosk-session.sh"
 chown -R root:root "$staging"
 mv -T "$staging" "$release"
 trap - EXIT
+previous=$(readlink -f "$prefix/current" 2> /dev/null || true)
 ln -sfn "$release" "$prefix/.current-new"
 mv -T "$prefix/.current-new" "$prefix/current"
 install -m 755 boot-mode.sh "$prefix/boot-mode.sh"
@@ -134,6 +146,42 @@ systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 if [ "$running" -eq 1 ]; then
 	systemctl daemon-reload
 fi
+
+# --- čišćenje izdanja (početak) ---
+# Stara izdanja se brišu, osim: novog, prethodnog aktivnog (vraćanje promenom linka) i onih na koja pokazuju snimci
+# Agenta (releases-in-use: ime foldera po redu, LF). Fajla nema = Agent nema snimaka. Fajl koji ne može da se pročita ili
+# ima red koji nije ime foldera: čišćenje se preskače (bolje višak izdanja nego snimak bez programa).
+clean_releases() {	# <releases folder> <fajl snimaka> <ime koje ostaje>...
+	local releases=$1 in_use=$2
+	shift 2
+	local -A keep=()
+	local name dir
+	for name in "$@"; do
+		[ -n "$name" ] && keep[$name]=1
+	done
+	if [ -e "$in_use" ]; then
+		if [ ! -r "$in_use" ]; then
+			echo "Čišćenje izdanja preskočeno: $in_use nije čitljiv." >&2
+			return 0
+		fi
+		while IFS= read -r name || [ -n "$name" ]; do
+			if ! [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$name" = . ] || [ "$name" = .. ]; then
+				echo "Čišćenje izdanja preskočeno: neispravan red u $in_use." >&2
+				return 0
+			fi
+			keep[$name]=1
+		done < "$in_use" || { echo "Čišćenje izdanja preskočeno: čitanje $in_use nije uspelo." >&2; return 0; }
+	fi
+	for dir in "$releases"/*; do
+		[ -d "$dir" ] && [ ! -L "$dir" ] || continue
+		name=${dir##*/}
+		[ -n "${keep[$name]:-}" ] && continue
+		rm -rf -- "$dir"
+		echo "Obrisano staro izdanje $name."
+	done
+}
+# --- čišćenje izdanja (kraj) ---
+clean_releases "$prefix/releases" /var/lib/paketomat-agent/snapshots/releases-in-use "$label" "${previous##*/}"
 
 if [ "$kiosk_boot" -eq 1 ]; then
 	"$prefix/boot-mode.sh" kiosk

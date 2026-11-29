@@ -47,6 +47,8 @@ sudo ./install.sh --config /putanja/app-configuration.json [--kiosk-boot]
   `libfontconfig1`, X11 biblioteke koje Avalonia učitava) i `libicuNN`, i uključuje `seatd.service`;
 - pravi sistemskog korisnika `toppos` sa grupama `dialout` (serijski uređaji), `audio` (zvuk preko ALSA) i grupom
   seatd-a (`seatd -g`, na Debianu `video`: ekran i touch);
+- radi pod bravom `/opt/toppos-kiosk/.install.lock` i posle novog izdanja briše stara (vidi „Izdanja, brava i snimak
+  Agenta“ ispod);
 - instalirano izdanje ne prepisuje. Novo izdanje kopira u privremeni folder pa ga preimenuje, a `current` menja atomski,
   pa prekinuta instalacija ne ostavlja `current` na nepotpunom izdanju;
 - postojeću konfiguraciju ne menja. `app-configuration.json` upisuje samo uz `--config` (prava 640, grupa `toppos`: u
@@ -81,6 +83,22 @@ restart. Na uređaju desktop ne radi pored kioska, pa ovo važi samo za probu po
 
 Vraćanje na prethodno izdanje: `sudo ln -sfn /opt/toppos-kiosk/releases/<staro> /opt/toppos-kiosk/current` i
 `sudo systemctl restart toppos-kiosk`. Čuvanje stanja pri nadogradnji i potpis paketa dolaze u F5.
+
+### Izdanja, brava i snimak Agenta
+
+Dogovor sa Linux Agentom (29.11.2026; snimak u agentu 1.4.17/1.4.18):
+- **Brava:** `/opt/toppos-kiosk/.install.lock` (folder je root 755, pa bravu ne može da drži `toppos`; ne `/run/lock`,
+  koji je 1777, ni `/run/toppos-kiosk`, koji nestaje sa servisom), ekskluzivni `flock(2)`. `install.sh` je drži za ceo
+  tok, uključujući čišćenje; čeka najviše 120 s, pa izlazi sa kodom **3** („zauzeto“). Agent drži istu bravu dok pravi
+  ili vraća snimak (i dok instalira izdanje) i ne čeka u nedogled, nego odbija sa „instalacija u toku“.
+- **Snimci Agenta** pokazuju na izdanje po imenu foldera u `releases/` (izdanje se ne kopira). Agent posle svake promene
+  snimaka atomski upisuje `/var/lib/paketomat-agent/snapshots/releases-in-use`: jedno ime foldera po redu, LF, bez
+  praznih redova.
+- **Čišćenje** (`install.sh`, pod bravom, posle prebacivanja `current`) briše izdanja iz `releases/`, osim: novog,
+  prethodnog aktivnog (ručno vraćanje promenom linka) i svakog imena iz `releases-in-use`. Fajla nema = Agent nema
+  snimaka. Fajl koji ne može da se pročita, ili red koji nije ime foldera (`[A-Za-z0-9._-]`, ne `.` ni `..`, ni prazan
+  red): čišćenje se preskače — bolje višak izdanja na disku nego snimak bez programa. Linkovi i skriveni folderi
+  (`.staging-*`) se ne diraju.
 
 ## Instalacija sa ISO-a (bez pitanja)
 
