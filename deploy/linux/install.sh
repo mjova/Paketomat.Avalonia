@@ -154,6 +154,11 @@ else
 fi
 install -m 755 boot-mode.sh "$prefix/boot-mode.sh"
 install -m 755 podesi-kiosk.sh "$prefix/podesi-kiosk.sh"
+# Deinstalacija (Agent: izdanje bez nje odbija sa „nadogradi izdanje“): uvek iz poslednjeg instaliranog izdanja; atomski,
+# jer je posle uklanjanja paketa jedina kopija za ponavljanje prekinute deinstalacije.
+uninstall_copy=$(mktemp "$prefix/.uninstall.sh.XXXXXX")
+install -m 755 uninstall.sh "$uninstall_copy"
+mv -fT "$uninstall_copy" "$prefix/uninstall.sh"
 
 # Konfiguracija: postojeći fajlovi se ne diraju (podešavanja mašine); app-configuration.json samo uz --config.
 install -d -m 755 -o root -g root "$etc"

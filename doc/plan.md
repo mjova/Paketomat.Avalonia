@@ -224,8 +224,10 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       starih izdanja ne briše izdanje iz snimka agenta (zajednička brava sa `install.sh`); provera zauzetosti i zabrana
       novih sesija u jednom koraku pre `systemctl stop` (`ShutdownApplication`, izlaz 75)
 - [ ] Ostatak: potrošnja CPU u praznom hodu na pravom hardveru (na VM-u ~60 % jezgra, llvmpipe; `renderD128`
-      Permission denied); `apt-mark manual` za zavisnosti; ISO prelazi na `.deb`; `arch` u manifestu; dogovor o
-      deinstalaciji; proba `tools/proba-install.sh` na VM-u bez Agenta
+      Permission denied); ISO prelazi na `.deb`; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na
+      VM-u bez Agenta
+- [x] Deinstalacija (dogovor sa Agentom 29.11.2026): `/opt/toppos-kiosk/uninstall.sh`, konfiguracija i stanje ostaju,
+      zavisnosti `apt-mark manual` (`doc/deploy-linux.md`)
 
 ### F6 — Pilot (2–3 nedelje)
 - [ ] Sva četiri tipa kontrolera, POS, PenPOS/ESIR, barkod, gašenje, nestanak struje

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Proba deploy/linux/install.sh na test VM-u (F5, 29.11.2026): brava, čišćenje starih izdanja uz spisak snimaka Agenta,
-# ponovljena instalacija, odbijanje drugog sadržaja i neispravne oznake. Iz jednog paketa (publish.sh) pravi varijante sa
+# ponovljena instalacija, odbijanje drugog sadržaja i neispravne oznake, deinstalacija. Iz jednog paketa (publish.sh) pravi varijante sa
 # oznakama p<vreme>-a … -f i instalira ih redom.
 #
-# SAMO za test VM bez Agenta i bez kiosk-a koji radi — NE na paketomatu. Posle probe aktivno je poslednje izdanje probe,
-# a starija izdanja u /opt/toppos-kiosk/releases su obrisana (to je i deo provere). Kiosk se ne pokreće.
+# SAMO za test VM bez Agenta i bez kiosk-a koji radi — NE na paketomatu. Na kraju je kiosk deinstaliran (sadržaj
+# /opt/toppos-kiosk osim brave i jedinica obrisani; /etc, /var/lib i /var/log ostaju). Kiosk se ne pokreće.
 #
 #   deploy/linux/publish.sh                       # kao običan korisnik, jednom
 #   sudo tools/proba-install.sh artifacts/toppos-kiosk-<oznaka>-linux-x64.tar.gz
@@ -142,5 +142,28 @@ printf '../x\n' > "$work/$run-g/app/paketomat.ver"
 install_variant "$run-g" 1
 log_has "$run-g" "Neispravna oznaka"
 
-say "Ishod: $fails padova (aktivno izdanje: $(readlink -f "$prefix/current"))"
+say "10. Deinstalacija: program i jedinica obrisani, konfiguracija ostaje; ponovljena je bez greške"
+etc_before=$(ls -A /etc/toppos-kiosk 2> /dev/null | tr '\n' ' ')
+# Prvi put instalirana skripta (/opt), drugi put iz paketa (/opt više ne postoji).
+for pass in 1 2; do
+	code=0
+	script="$prefix/uninstall.sh"
+	[ "$pass" -eq 1 ] || script="$base/uninstall.sh"
+	"$script" > "$work/uninstall-$pass.log" 2>&1 || code=$?
+	if [ "$code" -ne 0 ]; then
+		printf '  PAD: uninstall.sh (prolaz %s) izlaz %s, očekivano 0\n' "$pass" "$code"; sed 's/^/    /' "$work/uninstall-$pass.log"
+		fails=$((fails + 1))
+	fi
+done
+# Ostaje samo folder sa bravom (ista brava i posle deinstalacije).
+left=$(ls -A "$prefix" 2> /dev/null | tr '
+' ' ')
+if [ "$left" != ".install.lock " ] || [ -e /etc/systemd/system/toppos-kiosk.service ]; then
+	echo "  PAD: posle deinstalacije u $prefix je „$left“ (očekivano samo .install.lock) ili jedinica postoji"; fails=$((fails + 1))
+fi
+if [ "$(ls -A /etc/toppos-kiosk 2> /dev/null | tr '\n' ' ')" != "$etc_before" ]; then
+	echo "  PAD: /etc/toppos-kiosk se promenio"; fails=$((fails + 1))
+fi
+
+say "Ishod: $fails padova (kiosk je na kraju deinstaliran; ostaju /etc/toppos-kiosk i brava)"
 [ "$fails" -eq 0 ]

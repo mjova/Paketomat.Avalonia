@@ -40,7 +40,7 @@ namespace TopPos.Release
 
 		/// <summary>Izvršni fajlovi u izdanju (putanje u odnosu na stage folder).</summary>
 		private static readonly string[] __executables = [
-			"install.sh", "boot-mode.sh", "podesi-kiosk.sh", "app/TopPos.Kiosk", "app/kiosk-session.sh", "app/createdump",
+			"install.sh", "uninstall.sh", "boot-mode.sh", "podesi-kiosk.sh", "app/TopPos.Kiosk", "app/kiosk-session.sh", "app/createdump",
 		];
 
 		/// <summary>
@@ -122,7 +122,7 @@ namespace TopPos.Release
 		/// <summary>
 		/// <c>postinst</c>: pri <c>configure</c> izdanje instalira <c>install.sh --deb</c> (bez apt-get-a: zavisnosti je već
 		/// rešio dpkg/apt). Neuspeh (npr. brava zauzeta, izlaz 3) ostavlja paket nepodešen: <c>dpkg --configure -a</c>
-		/// ponavlja. Uklanjanje paketa ne briše instalirana izdanja (deinstalacija je poseban dogovor sa Agentom).
+		/// ponavlja. Uklanjanje paketa ne briše instalirana izdanja; deinstalacija je <c>/opt/toppos-kiosk/uninstall.sh</c>.
 		/// </summary>
 		public static IReadOnlyList<DebFile> MaintainerScripts(ProbeFault fault = ProbeFault.None)
 		{

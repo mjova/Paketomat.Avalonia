@@ -120,6 +120,34 @@ Dogovor sa Linux Agentom (29.11.2026; snimak u agentu 1.4.17/1.4.18):
   izdanje (poredi `current`), a izdanje starije od onog koje vidi dpkg odbija — povratak na starije ide samo kroz
   snimak, ne kroz paket.
 
+### Deinstalacija
+
+Dogovor sa Agentom 29.11.2026; odluka korisnika: konfiguracija i stanje ostaju (kao `apt remove`), izdanja i snimci se
+brišu. `install.sh` postavlja `/opt/toppos-kiosk/uninstall.sh` (root 755) iz izdanja koje instalira; izdanje bez nje
+Agent odbija („nadogradi izdanje“).
+- **Agent:** kapija (Force je probija), brava, `ShutdownApplication`, `systemctl stop`, pušta bravu, pa
+  `systemd-run --wait --collect --unit=toppos-kiosk-install -- /opt/toppos-kiosk/uninstall.sh` (isto ime jedinice kao
+  instalacija, pa je pokriva ista provera „instalacija u toku“). Posle izlaza 0 briše svoje snimke i javlja „odsutan“; ako
+  skripta padne, a `current` i jedinica postoje, pokreće kiosk ako je radio.
+- **Ručno:** `sudo /opt/toppos-kiosk/uninstall.sh` (sama zaustavlja servis ako radi).
+- **Skripta, redom:** pozvana iz paketa (`/usr/lib/...`) prvo atomski postavi svoju kopiju u `/opt`; paket `toppos-kiosk`
+  (ako je instaliran): zavisnosti iz `Depends` koje su na disku (i raspakovane) → `apt-mark manual`, pa `apt-get remove`
+  (čeka dpkg bravu do 120 s, bez autoremove) — pre kiosk brave, kao `apt-get` u `install.sh` (postinst nepodešenog paketa
+  drži dpkg bravu i čeka `.install.lock`), i pre jedinice, da neuspeh ostavi servis i `current`; brava `.install.lock`
+  (zauzeta 120 s → 3, kiosk tada i dalje radi); pod bravom ponovo stanje paketa (u međuvremenu instaliran → 1) i
+  `systemctl stop` (uvek, i dok servis čeka restart); ako je boot u kiosk bio uključen (link `multi-user.target.wants`, i
+  kad je servis maskiran): oznaka `.desktop-ceka`, `disable` i link, pa `graphical.target` ako je podrazumevan
+  `multi-user.target` a display manager postoji (oznaka čuva taj korak za ponovni prolaz); jedinica i drop-in folder,
+  `daemon-reload`; sadržaj `/opt/toppos-kiosk` (izdanja, `current`, skripte), `uninstall.sh` poslednji. Svaka druga
+  greška (apt-get 100, systemctl) izlazi sa 1, uz izvorni kod u poruci.
+- **Ponovljiva:** prekinuta deinstalacija se dovršava ponovnim pokretanjem; dok `uninstall.sh` u `/opt` postoji, posao nije
+  gotov. Prva instalacija iz `.deb`-a čiji je postinst pao pre `install.sh` nema skriptu u `/opt`: tada
+  `/usr/lib/toppos-kiosk/paket/uninstall.sh` (ista skripta iz paketa).
+- **Ostaje:** folder `/opt/toppos-kiosk` sa bravom `.install.lock` (novi fajl na istoj putanji bi bio druga brava za onoga ko
+  čeka na obrisanom), `/etc/toppos-kiosk`, `/var/lib/toppos-kiosk`, `/var/log/toppos-kiosk`, korisnik `toppos`, seatd, maske
+  spavanja i zavisnosti (ručno instalirane). Kiosk je odsutan kad nema `current` ni `uninstall.sh`.
+- **Izlaz:** 0 = uklonjeno (i kad nema šta), 1 = greška, 2 = argumenti, 3 = brava.
+
 ## Instalacija sa ISO-a (bez pitanja)
 
 Za nove paketomate: ISO od zvaničnog Debian 13 netinst-a sa odgovorima instalera (preseed), lokalnim repozitorijumom sa

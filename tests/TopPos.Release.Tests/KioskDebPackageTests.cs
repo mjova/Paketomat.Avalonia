@@ -19,6 +19,7 @@ namespace TopPos.Release.Tests
 			Write("app/libSkiaSharp.so", "so");
 			Write("app/Languages/sr/sr.lang", "Šifra");
 			Write("install.sh", "#!/usr/bin/env bash\n");
+			Write("uninstall.sh", "#!/usr/bin/env bash\n");
 			Write("boot-mode.sh", "#!/bin/sh\n");
 			Write("podesi-kiosk.sh", "#!/bin/sh\n");
 			Write("toppos-kiosk.service", "[Unit]\n");
@@ -76,6 +77,7 @@ namespace TopPos.Release.Tests
 			Assert.All(data, e => Assert.Equal((0, 0, "root", "root", TarEntryFormat.Ustar), (e.Uid, e.Gid, e.UserName, e.GroupName, e.Format)));
 			var files = data.Where(e => e.Type == TarEntryType.RegularFile).ToDictionary(e => e.Name, e => e.Mode);
 			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/install.sh"]);
+			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/uninstall.sh"]);
 			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/app/TopPos.Kiosk"]);
 			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/app/kiosk-session.sh"]);
 			Assert.Equal(DebModes.Regular, files["./usr/lib/toppos-kiosk/paket/app/libSkiaSharp.so"]);
