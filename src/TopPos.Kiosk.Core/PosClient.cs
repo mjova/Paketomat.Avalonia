@@ -65,6 +65,11 @@ namespace TopPos.Kiosk
 		private readonly ILogger? _logger;
 
 		private readonly PosTerminalConfiguration _posConfig;
+		// Podsekcije koje AppConfiguration.NormalizeAndValidate dopunjuje (Logging, ProtocolV1) ili zahteva kad je terminal
+		// instaliran (InputV2.AmountCurrency).
+		private readonly LoggingConfiguration _logging;
+		private readonly ProtocolV1Configuration _protocolV1;
+		private readonly string _amountCurrency;
 		private int _seqNumber;
 		Func<string, ValueTask>? _posTerminalMessagesHandler;
 
@@ -95,6 +100,10 @@ namespace TopPos.Kiosk
 			ILogger? logger)
 		{
 			_posConfig= posTerminalConfiguration;
+			_logging = posTerminalConfiguration.Logging ?? throw new ArgumentException("PosTerminal.Logging nije podešen.", nameof(posTerminalConfiguration));
+			_protocolV1 = posTerminalConfiguration.ProtocolV1 ?? throw new ArgumentException("PosTerminal.ProtocolV1 nije podešen.", nameof(posTerminalConfiguration));
+			_amountCurrency = posTerminalConfiguration.InputV2?.AmountCurrency
+								?? throw new ArgumentException("PosTerminal.InputV2.AmountCurrency nije podešen.", nameof(posTerminalConfiguration));
 			_logger = logger;
 
 			// Bez ovoga ne radi ecr.dll
@@ -143,12 +152,12 @@ namespace TopPos.Kiosk
 			ECR.Configuration.waitForAckTimeout= _posConfig.WaitForAckTimeout;
 			ECR.Configuration.functionTimeout= _posConfig.FunctionTimeout;
 
-			ECR.Configuration.enableLogging= _posConfig.Logging.Enabled;
-			ECR.Configuration.detailedLogging= _posConfig.Logging.Detailed;
+			ECR.Configuration.enableLogging= _logging.Enabled;
+			ECR.Configuration.detailedLogging= _logging.Detailed;
 
-			ECR.Configuration.sendRespMessage13= _posConfig.ProtocolV1.SendRespMessage13;
+			ECR.Configuration.sendRespMessage13= _protocolV1.SendRespMessage13;
 
-			ECR.Configuration.amountCurrency= _posConfig.InputV2.AmountCurrency;
+			ECR.Configuration.amountCurrency= _amountCurrency;
 			ECR.Configuration.posMessageEncoding= _posConfig.Encoding;
 
 			// Uključuje EcrPort.RawdataEvent (samo događaj, ne utiče na komunikaciju): odatle se uzima sirovi odgovor 10 za
@@ -180,7 +189,7 @@ namespace TopPos.Kiosk
 			transParamsV3.TransactionType = $"{(int)type:00}";
 			transParamsV3.PrinterFlag = "0";
 			transParamsV3.CashierId = "00";
-			transParamsV3.AmountCurrency = _posConfig.InputV2.AmountCurrency;
+			transParamsV3.AmountCurrency = _amountCurrency;
 			transParamsV3.TransactionNumber = "";
 			transParamsV3.TransactionAmount1 = Convert.ToInt64(amount * 100);
 			transParamsV3.InsurancePolicyNumber = "";
@@ -250,7 +259,7 @@ namespace TopPos.Kiosk
 			}
 		}
 
-		private async void EcrExtendedMessageReceivedHandler(string messageIdentifier, string code, string message)
+		private async void EcrExtendedMessageReceivedHandler(string messageIdentifier, string code, string? message)
 		{
 			try {
 				_logger?.LogInformation($"{nameof(PosClient)}[{_posConfig.ComPort.PortName}]: Called ECR delegate {nameof(EcrPort.EcrExtendedMessageReceived)}, Parameters: messageIdentifier={messageIdentifier}, code={code}, message={message}");
@@ -259,7 +268,8 @@ namespace TopPos.Kiosk
 					// razlikovali prekid od stvarne HW greške (ECR i u jednom i u drugom slučaju vrati PosError).
 					_transactionCanceledByUser = true;
 				}
-				if (_posTerminalMessagesHandler != null) {
+				// ECR (izvorni kod Payten-a) ne garantuje tekst poruke; bez teksta nema šta da se prikaže.
+				if (_posTerminalMessagesHandler != null && message != null) {
 					await _posTerminalMessagesHandler(message).ConfigureAwait(false);
 				}
 			}
@@ -299,7 +309,7 @@ namespace TopPos.Kiosk
 					_logger?.LogWarning($"{nameof(PosClient)}[{_posConfig.ComPort.PortName}]: {type}: završni odgovor terminala (10) nije zabeležen; poređenje sa zahtevom (seq={seq}) nije urađeno.");
 					return;
 				}
-				var differences = response.Differences(seq, transactionType, type == TransactionType.Sale ? amountInPara : null, _posConfig.InputV2.AmountCurrency);
+				var differences = response.Differences(seq, transactionType, type == TransactionType.Sale ? amountInPara : null, _amountCurrency);
 				if (differences.Count > 0) {
 					_logger?.LogError($"{nameof(PosClient)}[{_posConfig.ComPort.PortName}]: {type}: odgovor terminala ne odgovara zahtevu ({string.Join(", ", differences)}); " +
 										$"odgovor: {response}. Ishod transakcije se ne menja.");

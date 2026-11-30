@@ -12,7 +12,8 @@ namespace Flatsoft.Common.UI
 
     public interface IAsyncCommand : ICommand
     {
-        NotifyTaskCompletion Execution { get; }
+        /// <summary>Poslednje izvršavanje; null dok komanda nije pokrenuta.</summary>
+        NotifyTaskCompletion? Execution { get; }
 
         Task ExecuteAsync(object? parameter);
 
@@ -21,6 +22,7 @@ namespace Flatsoft.Common.UI
 
     public interface IAsyncCommand<TResult> : ICommand
     {
-        NotifyTaskCompletion<TResult> Execution { get; }
+        /// <summary>Poslednje izvršavanje; null dok komanda nije pokrenuta.</summary>
+        NotifyTaskCompletion<TResult>? Execution { get; }
     }
 }

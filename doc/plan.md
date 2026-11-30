@@ -416,7 +416,9 @@ lažnim hostom, `ViewRenderTests` za nove stranice, Codex pregled (1–2 prolaza
   `Log\` ECR-a rastu bez granice); `ShutdownApplication` prihvaćen i u Idle (30.11.2026: uz kvar vrata od pokretanja
   kiosk ne izlazi iz Idle, pa je gašenje bilo odbijano unedogled; Home ne napušta Idle). Uz to izmeniti ugovor
   `ShutdownApplication.md` (v2, još nije urađeno): tabela „Stanje kioska“ — `Idle` uz `Ready` ide na rezervaciju, `NotReady`
-  samo `Initializing`; rezervacija i u Idle.
+  samo `Initializing`; rezervacija i u Idle. Upozorenja build-a (30.11.2026, isti kod u v2): `IAsyncCommand.Execution`
+  nullable, nekorišćeno `valid` u ECR porukama, `PosClient` podsekcije POS-a proverene u konstruktoru i null poruka ECR-a
+  se ne prikazuje, `LockerStatusUpdater` bez `.Value`, nekorišćen `JsonSerializationOptions` (PenPos).
 - Iz F0, i dalje otvoreno: testovi iz v2 koji zavise od WPF `Dispatcher`-a (`OpenDoorOnceTests`, `NcuStaleResponseTests`,
   `LockControllerShutdownTests`, `KioskStatusSourceTests`).
 

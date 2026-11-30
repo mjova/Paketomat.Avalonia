@@ -244,6 +244,7 @@ namespace TopPos.LockerSimulator
 				await SendResponse(response, cancellationToken).ConfigureAwait(false);
 			}
 			catch (Exception ex) {
+				_logger?.LogWarning($"{nameof(SendOpenDoorSingleResponse)}[{_serialClient.Port}]: odgovor za vrata {doorNumber} nije poslat: {ex.Message}");
 			}
 		}
     }

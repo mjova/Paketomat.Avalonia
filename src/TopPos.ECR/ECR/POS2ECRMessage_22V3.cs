@@ -9,8 +9,6 @@ internal class POS2ECRMessage_22V3 : POS2ECRMessageV3
 
 	public string displayMessage;
 
-	private bool valid;
-
 	private char[] receivedChars;
 
 	public new static POS2ECRMessage_22V3 create(char[] received)
@@ -22,7 +20,6 @@ internal class POS2ECRMessage_22V3 : POS2ECRMessageV3
 		char[] array = new char[received.Length - 1];
 		Array.Copy(received, 1, array, 0, received.Length - 1);
 		char c2 = LRC.calculate(array);
-		pOS2ECRMessage_22V.valid = true;
 		return pOS2ECRMessage_22V;
 	}
 

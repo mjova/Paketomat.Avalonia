@@ -54,6 +54,6 @@ namespace TopPos.Service
         public int BrojPozicije { get; set; }
 
         [JsonPropertyName("velicinaPozicije")]
-        public string VelicinaPozicije { get; set; }
+        public string? VelicinaPozicije { get; set; }
     }
 }

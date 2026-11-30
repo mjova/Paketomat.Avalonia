@@ -162,7 +162,6 @@ public static class EcrPortV1
 
 	private static void MessageReceived(object sender, SerialDataReceivedEventArgs e)
 	{
-		int num = 0;
 		int num2 = 0;
 		string text = "";
 		byte[] buffer = new byte[1] { 6 };

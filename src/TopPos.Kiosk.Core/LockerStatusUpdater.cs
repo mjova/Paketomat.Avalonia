@@ -496,7 +496,8 @@ namespace TopPos.Kiosk
                     }
                 }
 
-                if (!sendToServer) {
+                // sendToServer povlači pending sa vrednošću (oba se čitaju pod istim lock-om).
+                if (!sendToServer || pendingIsLockerOperational is not { } pendingStatus) {
                     return;
                 }
 
@@ -508,7 +509,7 @@ namespace TopPos.Kiosk
                     return;
                 }
 
-                bool sent = await SendLockerStatus(pendingIsLockerOperational.Value).ConfigureAwait(false);
+                bool sent = await SendLockerStatus(pendingStatus).ConfigureAwait(false);
 
                 // Ako je paketomat bio offline i sada je postao online, preskoci slanje statusa vrata u ovoj iteraciji
                 // da bi se prvo poslalo PonistavanjeGreskePaketomata, pa tek onda statusi vrata u sledecoj iteraciji

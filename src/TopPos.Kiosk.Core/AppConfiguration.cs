@@ -62,7 +62,8 @@ namespace TopPos.Kiosk
 			if (TopPosService is null) missingRequired.Add(nameof(TopPosService));
 			if (PosTerminal is null) missingRequired.Add(nameof(PosTerminal));
 			if (BarcodeScanner is null) missingRequired.Add(nameof(BarcodeScanner));
-			if (missingRequired.Count > 0)
+			// PosTerminal is null je već u spisku; uslov ga ponavlja da bi kompajler znao da dalje nije null.
+			if (missingRequired.Count > 0 || PosTerminal is null)
 				throw new Exception($"Konfiguracija nije ispravna. Nedostaju obavezne sekcije: {string.Join(", ", missingRequired)}. Dodajte ih u app-configuration.json.");
 			if (PosTerminal.TerminalInstalled && string.IsNullOrWhiteSpace(PosTerminal.InputV2?.AmountCurrency))
 				throw new Exception($"Konfiguracija nije ispravna. POS terminal je instaliran, a nedostaje {nameof(PosTerminal)}.{nameof(PosTerminalConfiguration.InputV2)}.{nameof(InputV2Configuration.AmountCurrency)} (šifra valute, npr. \"941\" za RSD). Dodajte je u app-configuration.json.");

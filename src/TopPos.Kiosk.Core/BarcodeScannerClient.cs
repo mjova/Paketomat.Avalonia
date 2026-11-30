@@ -246,7 +246,7 @@ namespace TopPos.Kiosk
 										_pendingBarcode.Clear();
 									}
 								}
-								catch (TaskCanceledException cex) {
+								catch (TaskCanceledException) {
 									// Note: cancellation does not clear any pending barcode
 									_logger?.LogDebug($"{nameof(DelaySendBarcode)}[{_serialClient.Port}]: {nameof(DelaySendBarcode)}: send task cancelled.");
 								}
