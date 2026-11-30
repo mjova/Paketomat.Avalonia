@@ -223,12 +223,14 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       iz flote i stanje „konfiguracija nije spremna“ bez restart petlje; oznaka izdanja najviše 32 znaka; čišćenje
       starih izdanja ne briše izdanje iz snimka agenta (zajednička brava sa `install.sh`); provera zauzetosti i zabrana
       novih sesija u jednom koraku pre `systemctl stop` (`ShutdownApplication`, izlaz 75); posle E2E 4c i deinstalacije
-      (agent 1.4.21, 30.11.2026) `ShutdownApplication` se prihvata i u Idle (kiosk bez operativnog paketomata od pokretanja)
+      (agent 1.4.21, 30.11.2026) `ShutdownApplication` se prihvata i u Idle (kiosk bez operativnog paketomata od pokretanja);
+      E2E `4.0.0-proba6-idle` na Kiosk4 30.11.2026: u Idle bez kontrolera restart, stop i deinstalacija prošli bez Force
 - [ ] Ostatak: potrošnja CPU u praznom hodu na pravom hardveru (na VM-u ~60 % jezgra, llvmpipe; `renderD128`
       Permission denied); ISO prelazi na `.deb`; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na
       VM-u bez Agenta
 - [x] Deinstalacija (dogovor sa Agentom 29.11.2026): `/opt/toppos-kiosk/uninstall.sh`, konfiguracija i stanje ostaju,
-      zavisnosti `apt-mark manual` (`doc/deploy-linux.md`)
+      zavisnosti `apt-mark manual` (`doc/deploy-linux.md`); E2E kroz portal i Agenta 1.4.21 na Kiosk4 30.11.2026 prošao
+      (`uninstall.sh` OK, izlaz kiosk-a 0,2 s)
 
 ### F6 — Pilot (2–3 nedelje)
 - [ ] Sva četiri tipa kontrolera, POS, PenPOS/ESIR, barkod, gašenje, nestanak struje
