@@ -22,7 +22,9 @@ potreban: potpisuje `tools/TopPos.Release` (.NET RSA, isti RSA-SHA256 PKCS#1 v1.
 
 Posle uspešnog izdanja skripta upisuje novu verziju u `deploy/paketomat.ver`, dodaje red u `deploy/release-history.txt`
 (datum, verzija, commit; prethodni red određuje spisak promena u manifestu) i pravi lokalni tag `v<ver>` (samo bez
-neupisanih izmena). Commit i `git push --tags` radi korisnik. Zvanično izdanje uvek pravi obe platforme. Proba bez
+neupisanih izmena); `git push --tags` radi korisnik. Oba fajla su **van git-a** (`.gitignore`, odluka korisnika
+30.11.2026): stanje izdanja postoji samo na mašini za izdanja, pa ih treba čuvati u rezervnoj kopiji. Bez
+`paketomat.ver` skripta odbija zvanično izdanje; poslednju izdatu verziju pokazuju i tagovi `v<ver>`. Zvanično izdanje uvek pravi obe platforme. Proba bez
 menjanja verzije (izlaz u `Installer\proba\`, sme i jedna platforma):
 `-Version 4.0.0-proba -KeyPath <test.key> -PublicKeyPath <test.pub> [-SkipWindows | -SkipLinux]`.
 

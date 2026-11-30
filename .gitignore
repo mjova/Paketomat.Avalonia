@@ -124,3 +124,7 @@ deploy/linux/*.tar.gz
 
 # Izveštaji testova (run-e2e)
 [Tt]est[Rr]esults/
+
+# Stanje izdanja kiosk-a (deploy/build-release.ps1) samo na mašini za izdanja, ne na GitHub-u (odluka korisnika 30.11.2026)
+/deploy/paketomat.ver
+/deploy/release-history.txt

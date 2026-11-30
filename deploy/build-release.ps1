@@ -16,8 +16,8 @@
 ###
 ### Verzija: deploy\paketomat.ver (X.Y.Z). Oznaka izdanja = tacno ta verzija (Linux: ime foldera izdanja, Windows i Linux:
 ### verzija u inventaru; server je poredi kao tekst). Posle uspesnog build-a: nova verzija u paketomat.ver, red u
-### deploy\release-history.txt (datum, verzija, commit) i lokalni git tag v<ver> (bez neupisanih izmena) - commit i push
-### radi korisnik.
+### deploy\release-history.txt (datum, verzija, commit) i lokalni git tag v<ver> (bez neupisanih izmena). Oba fajla su
+### van git-a (.gitignore): stanje izdanja postoji samo na masini za izdanja; push tag-a radi korisnik.
 ###
 ### Potpis: RSA-SHA256 kljucem paketomata (isti kao v2), potpisan manifest kao ServiceAgent generate-release-info.ps1;
 ### svaki ZIP se na kraju proverava javnim kljucem po pravilima servera/agenta (TopPos.Release verify).
@@ -84,6 +84,9 @@ if ($ProbaKvar) { Write-Host "PROBA: Linux paket sa namernim kvarom '$ProbaKvar'
 # Proba ide u poseban folder: ne sme da prepise zvanicne pakete (isti broj, isti datum).
 if ($probe) { $outputDir = Join-Path $outputDir "proba" }
 if (-not $probe) {
+	if (-not (Test-Path $versionFile)) {
+		throw "Nema $versionFile (van git-a, samo na masini za izdanja): upisati poslednju izdatu verziju (X.Y.Z) i vratiti release-history.txt."
+	}
 	$current = (Get-Content $versionFile -Raw).Trim()
 	if ($current -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw "paketomat.ver nije X.Y.Z: '$current'" }
 	$major = [int]$Matches[1]; $minor = [int]$Matches[2]; $patch = [int]$Matches[3]
@@ -199,7 +202,7 @@ if (-not $probe) {
 		git tag "v$Version" $commit
 		if ($LASTEXITCODE -ne 0) { Write-Host "Tag v$Version nije napravljen (vec postoji?)." -ForegroundColor Yellow }
 	}
-	Write-Host "Upisati: deploy\paketomat.ver i deploy\release-history.txt (commit radi korisnik); tag se salje sa git push --tags."
+	Write-Host "deploy\paketomat.ver i deploy\release-history.txt su azurirani (van git-a); tag se salje sa git push --tags."
 }
 
 Step "Gotovo"
