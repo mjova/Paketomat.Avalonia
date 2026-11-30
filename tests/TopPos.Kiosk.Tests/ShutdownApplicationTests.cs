@@ -53,7 +53,7 @@ namespace TopPos.Kiosk.Tests
 				m.OnTransitioned((source, destination) => coordinator.OnWorkflowTransition(source, destination));
 				m.OnTransitioned(destination => status.SetWorkflowState(destination));
 				m.OnEntry(S.Start, () => coordinator.CompleteCleanup(() => Task.CompletedTask));
-				var handler = new ShutdownApplicationHandler(status, source => coordinator.TryBeginOperation(m, WorkflowStatusRules.AgentRole, source),
+				var handler = new ShutdownApplicationHandler(status, source => coordinator.TryBeginOperation(m, WorkflowStatusRules.AgentRole, source, alsoBeforeFirstStart: true),
 																kiosk.RequestShutdown, log);
 				kiosk.Dispatcher = new AgentCommandDispatcher([handler], log, kiosk.Time);
 				status.SetOperational(true);
@@ -137,6 +137,30 @@ namespace TopPos.Kiosk.Tests
 
 			Assert.Equal(1, k.ShutdownRequests);
 			Assert.Contains(k.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("nije stigao do Agenta"));
+		}
+
+		/// <summary>
+		/// Idle (pre prvog Start-a) traje dok paketomat prvi put ne postane operativan — uz kvar vrata od pokretanja i zauvek,
+		/// pa se gašenje prihvata i tu (E2E na Kiosk4 30.11.2026). Sesije u Idle nema; mašina ostaje u Idle, a novi ulazi se odbijaju.
+		/// </summary>
+		[Theory]
+		[InlineData(false)]
+		[InlineData(null)]
+		public async Task Idle_before_the_first_Start_accepts_shutdown(bool? operational)
+		{
+			var k = await Kiosk.StartAsync(started: false);
+			k.Status.SetOperational(operational);
+
+			var result = k.Send(k.Request());
+
+			Assert.Equal(AgentResultCodes.Completed, result.ResultCode);
+			Assert.Equal(S.Idle, k.M.State);
+			Assert.Equal(WorkflowStatusRules.AgentRole, k.C.Owner?.Role);
+			Assert.Equal(KioskLifecycles.ShuttingDown, k.Status.Current.Lifecycle);
+			result.AfterResponse!(true);
+			Assert.Equal(1, k.ShutdownRequests);
+			Assert.Null(k.BeginSession());
+			Assert.Equal(AgentResultCodes.ShuttingDown, k.Send(k.Request()).ResultCode);
 		}
 
 		[Theory]
@@ -244,7 +268,7 @@ namespace TopPos.Kiosk.Tests
 
 		[Theory]
 		[InlineData(true, KioskLifecycles.Initializing, AgentResultCodes.NotReady)]
-		[InlineData(false, KioskLifecycles.Ready, AgentResultCodes.NotReady)]     // Idle: prvi Start još nije prikazan
+		[InlineData(false, KioskLifecycles.Initializing, AgentResultCodes.NotReady)]
 		[InlineData(true, KioskLifecycles.ShuttingDown, AgentResultCodes.ShuttingDown)]
 		[InlineData(true, KioskLifecycles.RecoveryRequired, AgentResultCodes.RecoveryRequired)]
 		public async Task Kiosk_that_is_not_ready_or_is_shutting_down_is_refused(bool started, string lifecycle, string expectedCode)

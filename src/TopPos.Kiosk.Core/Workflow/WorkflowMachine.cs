@@ -151,11 +151,14 @@ namespace TopPos.Kiosk.Workflow
 		/// da zove mašinu ni UI (izvršava se pod lock-om reda; lock je reentrantan, pa takav poziv ne bi bio sprečen).
 		/// „Mašina ne radi“ važi samo ako OnEntry handleri ne pokreću posao koji nastavlja posle prelaza (async void, odvojen
 		/// Task); takav posao mora da prati koordinator.
+		/// <paramref name="alsoBeforeFirstStart"/>: prihvata i <see cref="WorkflowState.Idle"/> (pre prvog Start-a, bez sesije) —
+		/// samo za gašenje na zahtev Agenta, jer kiosk bez ispravnog paketomata od pokretanja ostaje u Idle (v4, 30.11.2026).
 		/// </summary>
-		public bool TryReserveWhenIdle(Func<bool> reserve)
+		public bool TryReserveWhenIdle(Func<bool> reserve, bool alsoBeforeFirstStart = false)
 		{
 			lock (_fireGate) {
-				if (_firing || _pendingFires.Count > 0 || _machine.State != WorkflowState.Start) {
+				bool acceptedState = _machine.State == WorkflowState.Start || (alsoBeforeFirstStart && _machine.State == WorkflowState.Idle);
+				if (_firing || _pendingFires.Count > 0 || !acceptedState) {
 					return false;
 				}
 				return reserve();
@@ -269,10 +272,11 @@ namespace TopPos.Kiosk.Workflow
 		/// v4: Reset sa Home tastera. Uslov (<see cref="IsHomeDisabled"/>) se proverava kad triger dođe na red, ne pri pritisku:
 		/// Home pritisnut dok je dugme još bilo uključeno, a koji stigne posle trigera koji vodi u stanje sa ugašenim Home-om
 		/// (npr. dodela vrata pa otvaranje), ne prekida tok — ranije je Reset vraćao na Start dok su vrata otvorena.
+		/// Home ne napušta ni Idle: prvi Start daje tek operativan paketomat, a u Idle može da čeka i prihvaćeno gašenje Agenta.
 		/// </summary>
 		/// <param name="onRejected">Poziva se kad Home odbijen (vidi <see cref="FireGuardedAsync(Func{bool}, WorkflowTrigger, Action?)"/>).</param>
 		public Task FireHomeResetAsync(Action? onRejected = null)
-			=> FireGuardedAsync(() => !IsHomeDisabled(_machine.State), WorkflowTrigger.Reset, onRejected);
+			=> FireGuardedAsync(() => _machine.State != WorkflowState.Idle && !IsHomeDisabled(_machine.State), WorkflowTrigger.Reset, onRejected);
 
 		/// <summary>
 		/// Stanja nepovratne procedure u kojima je Home ugašen: od plaćanja, odnosno dodele vrata, do potvrde serveru da je

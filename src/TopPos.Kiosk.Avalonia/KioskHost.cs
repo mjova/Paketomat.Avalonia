@@ -381,7 +381,7 @@ namespace TopPos.Kiosk.UI
 		// ponavlja (OnExit), i kad gašenje pokrene nešto drugo (SIGTERM pre nastavka posle upisa odgovora).
 		private KioskLease? AcceptShutdownByAgent(string description)
 		{
-			var lease = _viewModel!.TryBeginAgentOperation(description);
+			var lease = _viewModel!.TryBeginAgentShutdown(description);
 			if (lease != null) {
 				_shutdownByAgentAccepted = true;
 			}

@@ -222,7 +222,8 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [x] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a
       iz flote i stanje „konfiguracija nije spremna“ bez restart petlje; oznaka izdanja najviše 32 znaka; čišćenje
       starih izdanja ne briše izdanje iz snimka agenta (zajednička brava sa `install.sh`); provera zauzetosti i zabrana
-      novih sesija u jednom koraku pre `systemctl stop` (`ShutdownApplication`, izlaz 75)
+      novih sesija u jednom koraku pre `systemctl stop` (`ShutdownApplication`, izlaz 75); posle E2E 4c i deinstalacije
+      (agent 1.4.21, 30.11.2026) `ShutdownApplication` se prihvata i u Idle (kiosk bez operativnog paketomata od pokretanja)
 - [ ] Ostatak: potrošnja CPU u praznom hodu na pravom hardveru (na VM-u ~60 % jezgra, llvmpipe; `renderD128`
       Permission denied); ISO prelazi na `.deb`; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na
       VM-u bez Agenta
@@ -410,7 +411,10 @@ lažnim hostom, `ViewRenderTests` za nove stranice, Codex pregled (1–2 prolaza
   `StopAsync`/`DisposeAsync`, port u `OpenDoorOnceTests`, prazan `OperationJournalFolder`, nestabilan test pretplate,
   naslov prozora i Win32 omotač u E2E, test klijent (izlazni kodovi, rokovi, `--watch` uz `--request-id`), servisna
   sesija dok je paketomat van funkcije; brisanje logova starijih od 90 dana (`LogRetention`, 29.11.2026: v2 `Logs\` i
-  `Log\` ECR-a rastu bez granice).
+  `Log\` ECR-a rastu bez granice); `ShutdownApplication` prihvaćen i u Idle (30.11.2026: uz kvar vrata od pokretanja
+  kiosk ne izlazi iz Idle, pa je gašenje bilo odbijano unedogled; Home ne napušta Idle). Uz to izmeniti ugovor
+  `ShutdownApplication.md` (v2, još nije urađeno): tabela „Stanje kioska“ — `Idle` uz `Ready` ide na rezervaciju, `NotReady`
+  samo `Initializing`; rezervacija i u Idle.
 - Iz F0, i dalje otvoreno: testovi iz v2 koji zavise od WPF `Dispatcher`-a (`OpenDoorOnceTests`, `NcuStaleResponseTests`,
   `LockControllerShutdownTests`, `KioskStatusSourceTests`).
 

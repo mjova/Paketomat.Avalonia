@@ -33,6 +33,8 @@ namespace TopPos.Kiosk.Tests
 			var idle = Mk.Machine(new WorkflowContext());
 			Assert.False(idle.TryReserveWhenIdle(Reserve));     // Idle: kiosk još nije spreman
 			Assert.Equal(0, calls);
+			Assert.True(idle.TryReserveWhenIdle(Reserve, alsoBeforeFirstStart: true));   // gašenje na zahtev Agenta
+			calls = 0;
 
 			var m = await Mk.Started(new WorkflowContext());
 			Assert.False(m.TryReserveWhenIdle(() => { calls++; return false; }));   // koordinator odbio

@@ -266,7 +266,9 @@ prikaz dok kiosk još radi. Pri gašenju sistema servis staje pre seatd-a (`Afte
 Kad kiosk padne, cage izlazi i servis se ponovo pokreće posle 2 s (`Restart=always`).
 
 **Gašenje na zahtev Agenta** (`ShutdownApplication`): kiosk proverava zauzetost i zabranjuje nove sesije u jednom koraku,
-uredno se gasi i izlazi sa kodom **75**. Servis taj kod ne ponavlja i ne vodi kao pad (`RestartPreventExitStatus=75`,
+uredno se gasi i izlazi sa kodom **75**. Prihvata ga i pre prvog početnog ekrana (Idle), jer kiosk sa paketomatom koji
+od pokretanja nije operativan (npr. kontroler vrata nedostupan) tu ostaje dok paketomat ne proradi; ugovor iz v2 tada
+odgovara `NotReady`, pa bi Agent nadogradnju odlagao unedogled (E2E na Kiosk4 30.11.2026, odluka korisnika). Servis taj kod ne ponavlja i ne vodi kao pad (`RestartPreventExitStatus=75`,
 `SuccessExitStatus=75`), pa kiosk ostaje ugašen dok ga Agent posle posla ne pokrene (`systemctl start`). Kod prolazi kroz
 cage (od 0.2.0, Debian 13, cage vraća izlazni kod klijenta; 0.1.4 iz Debiana 12 uvek vraća 0, pa bi servis kiosk ponovo
 pokrenuo) i kroz `kiosk-session.sh` (`exit` sa kodom cage-a; prekinut `wait` se ponavlja). SIGTERM (`systemctl stop`)

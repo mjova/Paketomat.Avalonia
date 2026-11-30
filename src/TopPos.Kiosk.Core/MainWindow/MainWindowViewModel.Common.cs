@@ -614,9 +614,10 @@ namespace TopPos.Kiosk.ViewModels
 				ApplyLockerStatusMessage();
 				if (isLockerOperational == true) {
 					// Reset samo za prvi Start (iz Idle) i osvežavanje slobodnog Start-a. Sesija u toku se ne prekida: završava se
-					// svojim tokom ili rokom (ranije su vrata otvorena u toku ostajala bez praćenja).
-					await _workflowMachine.FireGuardedAsync(() => _workflowMachine.State == WorkflowState.Idle
-																|| (_workflowMachine.State == WorkflowState.Start && _coordinator.Owner == null),
+					// svojim tokom ili rokom (ranije su vrata otvorena u toku ostajala bez praćenja). Ni gašenje prihvaćeno u Idle
+					// (vlasnik Agent) ne prelazi u Start.
+					await _workflowMachine.FireGuardedAsync(() => _workflowMachine.State is WorkflowState.Idle or WorkflowState.Start
+																&& _coordinator.Owner == null,
 															WorkflowTrigger.Reset).ConfigureAwait(false);
 				}
 			}
@@ -918,11 +919,12 @@ namespace TopPos.Kiosk.ViewModels
 		}
 
 		/// <summary>
-		/// Operacija Agenta (komanda preko kanala, npr. ShutdownApplication): atomski prijem kroz koordinatora, kiosk ostaje
-		/// na Start-u. Vraća null ako je kiosk zauzet, nije spreman ili se gasi. Bezbedno sa bilo koje niti.
+		/// Gašenje na zahtev Agenta (ShutdownApplication): atomski prijem kroz koordinatora, kiosk ostaje na Start-u, ili u
+		/// Idle ako paketomat od pokretanja nije bio operativan. Vraća null ako je kiosk zauzet ili se gasi. Bezbedno sa bilo
+		/// koje niti.
 		/// </summary>
-		public KioskLease? TryBeginAgentOperation(string source)
-			=> _coordinator.TryBeginOperation(_workflowMachine, WorkflowStatusRules.AgentRole, source);
+		public KioskLease? TryBeginAgentShutdown(string source)
+			=> _coordinator.TryBeginOperation(_workflowMachine, WorkflowStatusRules.AgentRole, source, alsoBeforeFirstStart: true);
 
 		// v4: hostovi se prave i bez transporta ka Agentu (F2) — obradu komandi pokrivaju testovi.
 		/// <summary>

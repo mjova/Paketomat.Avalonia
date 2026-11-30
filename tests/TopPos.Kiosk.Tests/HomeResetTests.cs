@@ -59,6 +59,19 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(S.Start, m.State);
 		}
 
+		/// <summary>Home ne napušta Idle: prvi Start daje operativan paketomat, a tu može da čeka i gašenje prihvaćeno od Agenta.</summary>
+		[Fact]
+		public async Task Home_does_not_leave_Idle()
+		{
+			var m = Mk.Machine(new WorkflowContext());
+			var rejected = false;
+
+			await m.FireHomeResetAsync(() => rejected = true);
+
+			Assert.Equal(S.Idle, m.State);
+			Assert.True(rejected);
+		}
+
 		[Fact]
 		public async Task Home_where_it_is_enabled_resets()
 		{

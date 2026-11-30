@@ -11,7 +11,9 @@ namespace TopPos.Kiosk.AgentCommunication
 	/// dodeli vlasništvo Agentu (Start, mašina ne radi, nema vlasnika); inače odmah odbijanje, bez reda i bez kasnijeg
 	/// gašenja. Posle prihvatanja: <see cref="KioskLifecycles.ShuttingDown"/>, odgovor <see cref="AgentResultCodes.Completed"/>,
 	/// a tek kad je odgovor upisan (ili veza pukla) — gašenje programa (<c>App.Shutdown</c> → <c>OnExit</c>).
-	/// Operativnost se ne proverava: restart se traži i kad hardver ne radi.
+	/// Operativnost se ne proverava: restart se traži i kad hardver ne radi. Zato se prihvata i Idle (pre prvog Start-a,
+	/// bez sesije): kiosk iz njega izlazi tek kad paketomat prvi put postane operativan, pa bi uz kvar vrata od pokretanja
+	/// gašenje bilo odbijano unedogled (E2E na Kiosk4 30.11.2026, odluka korisnika; v2 ugovor: „Idle → NotReady“).
 	/// </summary>
 	public sealed class ShutdownApplicationHandler : IAgentCommandHandler
 	{
@@ -82,7 +84,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			});
 		}
 
-		private static AgentCommandResult? Rejection(KioskStatusSnapshot status) => KioskReadiness.Rejection(status);
+		private static AgentCommandResult? Rejection(KioskStatusSnapshot status) => KioskReadiness.Rejection(status, alsoBeforeFirstStart: true);
 
 		private static string DescribeRole(string role) => KioskReadiness.DescribeRole(role);
 	}
@@ -90,12 +92,15 @@ namespace TopPos.Kiosk.AgentCommunication
 	/// <summary>Zajednički razlozi odbijanja komande koja počinje operaciju Agenta (gašenje, oporavak, spremnost).</summary>
 	public static class KioskReadiness
 	{
-		/// <summary>Odbijanje po životnom ciklusu i Idle stanju, ili null kad kiosk može da primi operaciju (zauzetost proverava koordinator).</summary>
-		public static AgentCommandResult? Rejection(KioskStatusSnapshot status) => status switch {
+		/// <summary>
+		/// Odbijanje po životnom ciklusu i Idle stanju, ili null kad kiosk može da primi operaciju (zauzetost proverava koordinator).
+		/// <paramref name="alsoBeforeFirstStart"/>: Idle se ne odbija (gašenje, <see cref="ShutdownApplicationHandler"/>).
+		/// </summary>
+		public static AgentCommandResult? Rejection(KioskStatusSnapshot status, bool alsoBeforeFirstStart = false) => status switch {
 			{ Lifecycle: KioskLifecycles.ShuttingDown } => new(AgentResultCodes.ShuttingDown, "Kiosk se već gasi."),
 			{ Lifecycle: KioskLifecycles.RecoveryRequired } => new(AgentResultCodes.RecoveryRequired, "Kiosk čeka oporavak."),
 			{ Lifecycle: not KioskLifecycles.Ready } => new(AgentResultCodes.NotReady, $"Kiosk još nije spreman ({status.Lifecycle})."),
-			{ WorkflowState: WorkflowState.Idle } => new(AgentResultCodes.NotReady, "Kiosk još nije spreman (Idle)."),
+			{ WorkflowState: WorkflowState.Idle } when !alsoBeforeFirstStart => new(AgentResultCodes.NotReady, "Kiosk još nije spreman (Idle)."),
 			_ => null,
 		};
 

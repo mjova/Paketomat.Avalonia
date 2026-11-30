@@ -108,11 +108,12 @@ namespace TopPos.Kiosk.Workflow
 		/// <summary>
 		/// Atomski prijem nove operacije: mašina u Start-u, ne radi, red prazan, kiosk bez vlasnika i nije u gašenju.
 		/// Odmah prihvatanje (rezervacija u fazi Reserved) ili odbijanje (null), bez čekanja i bez reda.
+		/// <paramref name="alsoBeforeFirstStart"/>: i u Idle (<see cref="WorkflowMachine.TryReserveWhenIdle"/>).
 		/// </summary>
-		public KioskLease? TryBegin(WorkflowMachine machine, KioskLeaseMode mode, string role, string source)
+		public KioskLease? TryBegin(WorkflowMachine machine, KioskLeaseMode mode, string role, string source, bool alsoBeforeFirstStart = false)
 		{
 			KioskLease? lease = null;
-			if (!machine.TryReserveWhenIdle(() => (lease = TryReserve(mode, role, source)) != null)) {
+			if (!machine.TryReserveWhenIdle(() => (lease = TryReserve(mode, role, source)) != null, alsoBeforeFirstStart)) {
 				_logger?.LogInformation("Koordinator: {Source} odbijen — kiosk je zauzet ili nije spreman (vlasnik {Owner}, stanje {State}).",
 										source, Owner?.ToString() ?? "nema", machine.State);
 				return null;
@@ -161,9 +162,9 @@ namespace TopPos.Kiosk.Workflow
 		/// Prijem i početak operacije koja ne napušta Start (npr. komanda Agenta): <see cref="TryBegin"/> pa
 		/// <see cref="TryActivate"/>. Vraća aktivnu rezervaciju ili null (kiosk zauzet, nije spreman, u gašenju).
 		/// </summary>
-		public KioskLease? TryBeginOperation(WorkflowMachine machine, string role, string source)
+		public KioskLease? TryBeginOperation(WorkflowMachine machine, string role, string source, bool alsoBeforeFirstStart = false)
 		{
-			var lease = TryBegin(machine, KioskLeaseMode.StandaloneOperation, role, source);
+			var lease = TryBegin(machine, KioskLeaseMode.StandaloneOperation, role, source, alsoBeforeFirstStart);
 			if (lease != null && !TryActivate(lease)) {
 				ReleaseIfReserved(lease);
 				return null;

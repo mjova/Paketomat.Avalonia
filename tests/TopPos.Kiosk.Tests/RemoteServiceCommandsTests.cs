@@ -128,7 +128,7 @@ namespace TopPos.Kiosk.Tests
 												   delay: _ => Task.CompletedTask);
 			Kiosk? kiosk = null;
 			var dispatcher = new AgentCommandDispatcher([
-								new ShutdownApplicationHandler(status, source => coordinator.TryBeginOperation(m, WorkflowStatusRules.AgentRole, source),
+								new ShutdownApplicationHandler(status, source => coordinator.TryBeginOperation(m, WorkflowStatusRules.AgentRole, source, alsoBeforeFirstStart: true),
 																() => Interlocked.Increment(ref kiosk!.ShutdownRequests), logger: null),
 								new BeginRemoteServiceHandler(manager),
 								new OpenDoorsHandler(manager),
