@@ -1,3 +1,4 @@
+using System.Net;
 using TopPos.Platform;
 
 namespace TopPos.DeviceDiscovery
@@ -5,22 +6,119 @@ namespace TopPos.DeviceDiscovery
 	/// <summary>
 	/// Redosled koji je tražio korisnik (1.12.2026): POS terminal, pa barkod skener, pa kontroler (prvo serijski portovi). Port
 	/// na kome je uređaj nađen se dalje ne proba. Na svakom portu se brzine probaju redom do prve koja odgovori; svi portovi se probaju, da bi se video i
-	/// uređaj nađen na više mesta.
+	/// uređaj nađen na više mesta. Prekid (<paramref name="cancellationToken"/>, npr. Ctrl+C) zaustavlja nove probe; izveštaj je
+	/// tada nepotpun (<see cref="DetectionReport.Interrupted"/>).
 	/// </summary>
-	public sealed class DeviceDetector(ISerialProbeRunner runner, TextWriter progress)
+	public sealed class DeviceDetector(ISerialProbeRunner runner, TextWriter progress, INetworkProbes? network = null)
 	{
-		public async Task<DetectionReport> DetectAsync(IReadOnlyList<SerialPortInfo> ports, string? configPath, CancellationToken cancellationToken)
+		public async Task<DetectionReport> DetectAsync(IReadOnlyList<SerialPortInfo> ports, string? configPath, CancellationToken cancellationToken,
+													   NetworkScan? networkScan = null)
 		{
 			var report = new DetectionReport { ConfigPath = configPath, SerialPorts = ports };
 			var free = ports.ToList();
-			await FindOnSerialPorts(DeviceRole.PosTerminal, SerialProbeKind.Pos, "POS", free, report, cancellationToken);
-			await FindOnSerialPorts(DeviceRole.BarcodeScanner, SerialProbeKind.BarcodeScanner, "BarcodeScanner", free, report, cancellationToken);
-			await FindSerialControllers(free, report, cancellationToken);
-			if (report.StatusOf(DeviceRole.LockController) == DeviceStatus.NotFound) {
-				report.Skipped[DeviceRole.LockController] = "na serijskim portovima nije nađen; mrežni (NCU16L, NCU24L) se još ne traže";
+			try {
+				await FindOnSerialPorts(DeviceRole.PosTerminal, SerialProbeKind.Pos, "POS", free, report, cancellationToken);
+				await FindOnSerialPorts(DeviceRole.BarcodeScanner, SerialProbeKind.BarcodeScanner, "BarcodeScanner", free, report, cancellationToken);
+				await FindSerialControllers(free, report, cancellationToken);
+				if (report.Devices.Any(d => d.Role == DeviceRole.LockController)) {
+					progress.WriteLine($"{DetectionReport.RoleName(DeviceRole.LockController)} nađen na serijskom portu; mreža se ne pretražuje");
+				}
+				else if (network == null || networkScan == null) {
+					report.Skipped[DeviceRole.LockController] = "na serijskim portovima nije nađen; mreža nije pretražena";
+				}
+				else {
+					await FindNetworkControllers(network, networkScan, report, cancellationToken);
+				}
+			}
+			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+				report.Interrupted = true;
+				progress.WriteLine("Detekcija prekinuta: nove probe se ne pokreću, izveštaj je nepotpun.");
 			}
 			return report;
 		}
+
+		/// <summary>Najviše adresa na kojima se otvara radni port (svaka do ~10 s); ostale se navode u napomeni.</summary>
+		public const int MaxNetworkCandidates = 32;
+
+		/// <summary>
+		/// NCU16L/NCU24L iza BU modula, od najnežnijeg (dogovor 1.12.2026): UDP otkrivanje BU-a i web interfejs BU-a (ne diraju
+		/// radni port), a radni port na svim adresama samo kad ni jedno ne nađe BU (npr. simulator bez web interfejsa). Na svakoj
+		/// kandidat-adresi jedna veza i upit stanja.
+		/// </summary>
+		private async Task FindNetworkControllers(INetworkProbes probes, NetworkScan scan, DetectionReport report, CancellationToken cancellationToken)
+		{
+			var hosts = scan.Hosts();
+			progress.WriteLine($"{DetectionReport.RoleName(DeviceRole.LockController)} mreža: {hosts.Count} adresa ({scan.Describe()}), radni port {scan.TcpPort}");
+
+			var inScope = hosts.Select(NetworkRanges.ToUInt).ToHashSet();
+
+			// UDP: adresa iz odgovora se aktivno proba samo ako je u pretraženim adresama (podmreže kartica, --range); BU van
+			// njih i adresa koju javljaju dva modula su napomena za tehničara.
+			var buModules = await probes.DiscoverBuModulesAsync(scan.UdpSubnets, cancellationToken);
+			var macByAddress = new Dictionary<uint, string>();
+			var buCandidates = new List<IPAddress>();
+			foreach (var group in buModules.GroupBy(bu => NetworkRanges.ToUInt(bu.Address))) {
+				var address = group.First().Address;
+				var macs = group.Select(bu => bu.Mac).Distinct().ToList();
+				progress.WriteLine($"  UDP {NetworkProbes.ZNetComDiscoveryPort}: BU {address}, MAC {string.Join(", ", macs)}");
+				if (macs.Count > 1) {
+					report.Notes.Add($"Adresu {address} javlja više BU modula (MAC {string.Join(", ", macs)}): sukob adresa, podesiti različite adrese ZNetCom alatom.");
+				}
+				else {
+					macByAddress[group.Key] = macs[0];
+				}
+				if (!inScope.Contains(group.Key)) {
+					report.Notes.Add($"BU {address} (MAC {string.Join(", ", macs)}) je van pretraženih adresa ({scan.Describe()}): adresu BU-a podesiti ZNetCom alatom ili ponoviti sa --range.");
+					continue;
+				}
+				buCandidates.Add(address);
+			}
+			var webInterfaces = await probes.FindZlgWebInterfacesAsync(hosts, cancellationToken);
+			foreach (var host in webInterfaces) {
+				progress.WriteLine($"  HTTP: web interfejs BU-a (Zlgmcu) na {host}");
+			}
+
+			var candidates = buCandidates.Concat(webInterfaces).DistinctBy(NetworkRanges.ToUInt).ToList();
+			bool buConfirmed = candidates.Count > 0;
+			if (!buConfirmed) {
+				progress.WriteLine($"  BU se nije javio ni UDP-om ni preko web interfejsa; proveravam radni port {scan.TcpPort} na svim adresama");
+				candidates = (await probes.FindOpenPortAsync(hosts, scan.TcpPort, cancellationToken)).ToList();
+			}
+			if (candidates.Count > MaxNetworkCandidates) {
+				report.Notes.Add($"Radni port se proverava na prvih {MaxNetworkCandidates} od {candidates.Count} adresa; ostale: {string.Join(", ", candidates.Skip(MaxNetworkCandidates))}.");
+				candidates = candidates.Take(MaxNetworkCandidates).ToList();
+			}
+
+			foreach (var host in candidates) {
+				cancellationToken.ThrowIfCancellationRequested();
+				string location = $"{host}:{scan.TcpPort}";
+				string? mac = macByAddress.GetValueOrDefault(NetworkRanges.ToUInt(host));
+				var identity = await probes.IdentifyControllerAsync(host, scan.TcpPort, cancellationToken);
+				progress.WriteLine($"  {location}: {Describe(identity)}");
+				report.Attempts.Add(new ProbeAttempt(DeviceRole.LockController, location, null, identity switch {
+					ControllerIdentity.NCU24L or ControllerIdentity.NCU16L => SerialProbeResult.Found,
+					ControllerIdentity.NoAnswer => SerialProbeResult.NotFound,
+					_ => SerialProbeResult.PortUnavailable,
+				}, ""));
+				if (identity is ControllerIdentity.NCU24L or ControllerIdentity.NCU16L) {
+					report.Devices.Add(new DetectedDevice(DeviceRole.LockController, identity.ToString(), location, null, mac, "tcp"));
+				}
+				else if (buConfirmed) {
+					report.Notes.Add($"BU {host}{(mac != null ? $" (MAC {mac})" : "")}: {Describe(identity)}.");
+					// Potvrđen BU čiji kontroler nije mogao da se proveri: ishod nije „nije nađen“ (izlaz 2).
+					report.ControllerUnverified |= identity is not ControllerIdentity.NoAnswer;
+				}
+			}
+		}
+
+		private static string Describe(ControllerIdentity identity) => identity switch {
+			ControllerIdentity.NCU24L => "NAĐEN NCU24L",
+			ControllerIdentity.NCU16L => "NAĐEN NCU16L",
+			ControllerIdentity.NoAnswer => "radni port prima vezu, ali kontroler ne odgovara na upit stanja",
+			ControllerIdentity.Refused => "radni port odbija vezu (drži je kiosk ili drugi klijent?)",
+			ControllerIdentity.Chatter => "radni port šalje podatke bez prestanka; upit NCU16L nije poslat",
+			_ => "radni port se ne javlja",
+		};
 
 		/// <summary>
 		/// Oba serijska tipa na svakom preostalom portu: protokoli se razlikuju samo bajtovima (v2 8a42c1d), pa uređaj koji

@@ -86,8 +86,8 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(new DetectedDevice(DeviceRole.PosTerminal, "POS", "/dev/ttyS3", 115200, "/dev/ttyS3", "uart"),
 						 Assert.Single(report.Devices, d => d.Role == DeviceRole.PosTerminal));
 			Assert.Equal(DeviceStatus.Found, report.StatusOf(DeviceRole.BarcodeScanner));
-			Assert.Equal(DeviceStatus.Skipped, report.StatusOf(DeviceRole.LockController));	// mrežni se još ne traže
-			Assert.Contains("mrežni", report.Skipped[DeviceRole.LockController]);
+			Assert.Equal(DeviceStatus.Skipped, report.StatusOf(DeviceRole.LockController));	// bez mrežne pretrage (nije data)
+			Assert.Contains("mreža nije pretražena", report.Skipped[DeviceRole.LockController]);
 			Assert.Equal(1, report.ExitCode);
 		}
 

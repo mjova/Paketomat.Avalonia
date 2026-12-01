@@ -6,6 +6,8 @@
   -->
   <ItemGroup>
     <ProjectReference Include="..\TopPos.Kiosk.Core\TopPos.Kiosk.Core.csproj" />
+    <ProjectReference Include="..\TopPos.LockController.NCU16L\TopPos.LockController.NCU16L.csproj" />
+    <ProjectReference Include="..\TopPos.LockController.NCU24L\TopPos.LockController.NCU24L.csproj" />
     <ProjectReference Include="..\TopPos.LockController.Serial\TopPos.LockController.Serial.csproj" />
     <ProjectReference Include="..\TopPos.LockController.SerialDailyExpress\TopPos.LockController.SerialDailyExpress.csproj" />
     <ProjectReference Include="..\TopPos.Platform\TopPos.Platform.csproj" />

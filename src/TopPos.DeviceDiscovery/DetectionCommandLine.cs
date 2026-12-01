@@ -11,6 +11,12 @@ namespace TopPos.DeviceDiscovery
 
 		/// <summary>Probaju se samo ovi serijski portovi, umesto svih koje platforma nađe.</summary>
 		public IReadOnlyList<string> SerialPorts { get; init; } = [];
+
+		/// <summary>Opsezi za mrežni kontroler, uz podmreže mrežnih kartica (<c>192.168.0.0/24</c> ili jedna adresa).</summary>
+		public IReadOnlyList<string> Ranges { get; init; } = [];
+
+		/// <summary>Radni port BU modula (kiosk: <c>Locker.TcpController.Port</c>, podrazumevano 4001).</summary>
+		public int TcpPort { get; init; } = DetectionCommandLine.DefaultTcpPort;
 	}
 
 	/// <summary>Jedna proba serijskog porta u podprocesu (<c>--detect-probe</c>).</summary>
@@ -24,14 +30,18 @@ namespace TopPos.DeviceDiscovery
 	{
 		public const string Detect = "--detect";
 		public const string Probe = "--detect-probe";
+		public const int DefaultTcpPort = 4001;
 
 		public const string Usage =
 			"""
 			Detekcija uređaja paketomata (kiosk mora biti zaustavljen):
-			  TopPos.Kiosk --detect [--json] [--config <app-configuration.json>] [--serial <port>]...
-			    --json     izveštaj kao JSON
-			    --config   konfiguracija (podrazumevano iz foldera konfiguracije)
-			    --serial   proba samo zadati port (može više puta); bez njega svi serijski portovi uređaja
+			  TopPos.Kiosk --detect [--json] [--config <app-configuration.json>] [--serial <port>]... [--range <opseg>]... [--tcp-port <n>]
+			    --json      izveštaj kao JSON
+			    --config    konfiguracija (podrazumevano iz foldera konfiguracije)
+			    --serial    proba samo zadati port (može više puta); bez njega svi serijski portovi uređaja
+			    --range     mrežni kontroler traži i u ovom opsegu (192.168.0.0/24 ili 192.168.0.178; može više puta),
+			                uz podmreže mrežnih kartica
+			    --tcp-port  radni port BU modula (podrazumevano 4001)
 			Izlazni kod: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 detekcija (ili sve probe
 			nekog uređaja) nije izvršena.
 			""";
@@ -46,6 +56,8 @@ namespace TopPos.DeviceDiscovery
 			bool json = false;
 			string? configPath = null;
 			var serialPorts = new List<string>();
+			var ranges = new List<string>();
+			int tcpPort = DefaultTcpPort;
 			for (int i = 1; i < args.Count; i++) {
 				switch (args[i]) {
 					case "--json":
@@ -57,11 +69,20 @@ namespace TopPos.DeviceDiscovery
 					case "--serial":
 						serialPorts.Add(Value(args, ref i));
 						break;
+					case "--range":
+						string range = Value(args, ref i);
+						NetworkRanges.ParseRange(range);	// neispravan opseg: poruka odmah, pre svake probe
+						ranges.Add(range);
+						break;
+					case "--tcp-port":
+						string port = Value(args, ref i);
+						tcpPort = int.TryParse(port, out int parsedPort) && parsedPort is > 0 and < 65536 ? parsedPort : throw new ArgumentException($"Neispravan port: {port}");
+						break;
 					default:
 						throw new ArgumentException($"Nepoznat argument: {args[i]}");
 				}
 			}
-			return new DetectionOptions { Json = json, ConfigPath = configPath, SerialPorts = serialPorts };
+			return new DetectionOptions { Json = json, ConfigPath = configPath, SerialPorts = serialPorts, Ranges = ranges, TcpPort = tcpPort };
 		}
 
 		public static SerialProbeInvocation ParseProbe(IReadOnlyList<string> args)

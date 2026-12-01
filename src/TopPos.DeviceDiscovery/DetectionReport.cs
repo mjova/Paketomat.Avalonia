@@ -54,6 +54,15 @@ namespace TopPos.DeviceDiscovery
 
 		public Dictionary<DeviceRole, string> Skipped { get; } = [];
 
+		/// <summary>Nalazi koji nisu uređaj u konfiguraciji (npr. BU čiji radni port odbija vezu, BU van podmreže).</summary>
+		public List<string> Notes { get; } = [];
+
+		/// <summary>Detekcija je prekinuta (Ctrl+C, SIGTERM): izveštaj je nepotpun.</summary>
+		public bool Interrupted { get; set; }
+
+		/// <summary>BU je potvrđen (UDP ili web interfejs), ali njegov kontroler nije mogao da se proveri (radni port odbija, ne javlja se, šalje bez prestanka).</summary>
+		public bool ControllerUnverified { get; set; }
+
 		public DeviceStatus StatusOf(DeviceRole role)
 		{
 			if (Skipped.ContainsKey(role)) {
@@ -61,6 +70,7 @@ namespace TopPos.DeviceDiscovery
 			}
 			var attempts = Attempts.Where(a => a.Role == role).ToList();
 			return Devices.Count(d => d.Role == role) switch {
+				0 when role == DeviceRole.LockController && ControllerUnverified => DeviceStatus.ProbeFailed,
 				0 when attempts.Count > 0 && attempts.All(a => a.Result is SerialProbeResult.Failed or SerialProbeResult.PortUnavailable) => DeviceStatus.ProbeFailed,
 				0 => DeviceStatus.NotFound,
 				1 => DeviceStatus.Found,
@@ -73,7 +83,8 @@ namespace TopPos.DeviceDiscovery
 		/// tražen, nađen više puta).
 		/// </summary>
 		public int ExitCode
-			=> Roles.All(role => StatusOf(role) == DeviceStatus.Found) ? 0
+			=> Interrupted ? DetectionProgram.ExitRefused
+				: Roles.All(role => StatusOf(role) == DeviceStatus.Found) ? 0
 				: Roles.Any(role => StatusOf(role) == DeviceStatus.ProbeFailed) ? DetectionProgram.ExitRefused
 				: 1;
 
@@ -87,6 +98,12 @@ namespace TopPos.DeviceDiscovery
 			foreach (var role in Roles) {
 				text.AppendLine($"{RoleName(role),-15}{RoleResult(role)}");
 			}
+			foreach (string note in Notes) {
+				text.AppendLine($"Napomena: {note}");
+			}
+			if (Interrupted) {
+				text.AppendLine("Detekcija je PREKINUTA: izveštaj je nepotpun.");
+			}
 			return text.ToString();
 		}
 
@@ -97,6 +114,8 @@ namespace TopPos.DeviceDiscovery
 				Status = Roles.ToDictionary(role => role, StatusOf),
 				Devices,
 				Skipped,
+				Notes,
+				Interrupted,
 				Attempts,
 			}, __json);
 
@@ -114,7 +133,9 @@ namespace TopPos.DeviceDiscovery
 				DeviceStatus.Found => Describe(found[0]),
 				DeviceStatus.Ambiguous => $"nađen na više mesta, proveriti ručno: {string.Join("; ", found.Select(Describe))}",
 				DeviceStatus.Skipped => $"nije traženo — {Skipped[role]}",
-				DeviceStatus.ProbeFailed => "nijedna proba nije izvršena (portovi se ne otvaraju? detalji u logu)",
+				DeviceStatus.ProbeFailed => Notes.Count > 0 && role == DeviceRole.LockController
+												? "nijedna proba nije izvršena (vidi napomene)"
+												: "nijedna proba nije izvršena (portovi se ne otvaraju? detalji u logu)",
 				_ => "nije nađen",
 			};
 		}
@@ -129,7 +150,7 @@ namespace TopPos.DeviceDiscovery
 				text.Append($", {device.Type}");
 			}
 			if (device.Device != null && device.Device != device.Location) {
-				text.Append($" ({device.Device})");
+				text.Append(device.PortKind == "tcp" ? $" (BU MAC {device.Device})" : $" ({device.Device})");
 			}
 			return text.ToString();
 		}

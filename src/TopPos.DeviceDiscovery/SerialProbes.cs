@@ -80,10 +80,10 @@ namespace TopPos.DeviceDiscovery
 						return await scannerClient.CheckPresence(cancellationToken);
 					}
 				case SerialProbeKind.Serial:
-					return await Task.Run(() => QueryController(request, SerialStatusRequest, SerialStatusResponseLength, IsSerialStatusResponse, logger,
+					return await Task.Run(() => QueryController(request, SerialStatusRequest, __serialStatusResponseLength, IsSerialStatusResponse, logger,
 																cancellationToken), cancellationToken);
 				case SerialProbeKind.SerialDailyExpress:
-					return await Task.Run(() => QueryController(request, DailyExpressStatusRequest, DailyExpressStatusResponseLength,
+					return await Task.Run(() => QueryController(request, DailyExpressStatusRequest, __dailyExpressStatusResponseLength,
 																IsDailyExpressStatusResponse, logger, cancellationToken), cancellationToken);
 				default:
 					throw new ArgumentOutOfRangeException(nameof(request));
@@ -116,15 +116,15 @@ namespace TopPos.DeviceDiscovery
 		private const byte __acknowledge = 0x06;
 		private const byte __textEnd = 0x03;
 		private const byte __statusCommand = 0xDD;
-		private const int SerialStatusResponseLength = 24;
-		private const int DailyExpressStatusResponseLength = 16;
+		private const int __serialStatusResponseLength = 24;
+		private const int __dailyExpressStatusResponseLength = 16;
 
 		/// <summary>
 		/// Odgovor Serial kontrolera na DD prvog modula: dva okvira (ACK, broj, DD, …, ETX) oko 8 statusa, sa istim brojem (1: modul
 		/// ili prva vrata) i komandom DD u oba.
 		/// </summary>
 		internal static bool IsSerialStatusResponse(ReadOnlySpan<byte> data)
-			=> data.Length == SerialStatusResponseLength
+			=> data.Length == __serialStatusResponseLength
 				&& data[0] == __acknowledge && data[7] == __textEnd && data[16] == __acknowledge && data[23] == __textEnd
 				&& data[2] == __statusCommand && data[18] == __statusCommand
 				&& data[1] == 1 && data[17] == 1
@@ -132,7 +132,7 @@ namespace TopPos.DeviceDiscovery
 
 		/// <summary>Odgovor DailyExpress kontrolera na DD: okvir (ACK, adresa 0, DD, …, ETX) pa 8 statusa.</summary>
 		internal static bool IsDailyExpressStatusResponse(ReadOnlySpan<byte> data)
-			=> data.Length == DailyExpressStatusResponseLength
+			=> data.Length == __dailyExpressStatusResponseLength
 				&& data[0] == __acknowledge && data[7] == __textEnd
 				&& data[1] == 0 && data[2] == __statusCommand
 				&& DailyExpressStatusResponse.TryParse(data) != null;

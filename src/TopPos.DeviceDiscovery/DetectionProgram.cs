@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Flatsoft.Common;
 using Microsoft.Extensions.Logging;
 using TopPos.Kiosk;
@@ -65,13 +66,21 @@ namespace TopPos.DeviceDiscovery
 								? DistinctDevices(options.SerialPorts.Select(port => new SerialPortInfo(port, ResolveDevice(port), "zadat")))
 								: PlatformServices.ListSerialPorts();
 
+				var networkScan = new NetworkScan(NetworkRanges.OwnSubnets(), options.Ranges.SelectMany(NetworkRanges.ParseRange).ToList(), options.TcpPort);
+
 				// Tok probe: uz tekstualni izveštaj na standardni izlaz, uz JSON na standardnu grešku (izlaz ostaje čist JSON).
 				var progress = options.Json ? Console.Error : Console.Out;
-				var detector = new DeviceDetector(ProcessSerialProbeRunner.ForCurrentProcess(), progress);
-				var report = detector.DetectAsync(ports, usableConfigPath, CancellationToken.None).GetAwaiter().GetResult();
+				var networkLog = new StringWriter();
+				// Ctrl+C / SIGTERM: nove probe se ne pokreću, a razmena sa BU-om koja je počela se završava (prekid usred odgovora
+				// zaključa BU na minute); proces izlazi sa nepotpunim izveštajem.
+				using var stop = new CancellationTokenSource();
+				using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, context => { context.Cancel = true; stop.Cancel(); });
+				using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; stop.Cancel(); });
+				var detector = new DeviceDetector(ProcessSerialProbeRunner.ForCurrentProcess(), progress, new NetworkProbes(new TextWriterLogger(networkLog)));
+				var report = detector.DetectAsync(ports, usableConfigPath, stop.Token, networkScan).GetAwaiter().GetResult();
 
 				Console.Out.WriteLine(options.Json ? report.ToJson() : Environment.NewLine + report.ToText());
-				string? logFile = WriteLog(paths.LogDirectory, report);
+				string? logFile = WriteLog(paths.LogDirectory, report, networkLog.ToString());
 				progress.WriteLine(logFile != null ? $"Log detekcije: {logFile}" : $"Log detekcije nije upisan u {paths.LogDirectory}.");
 				return report.ExitCode;
 			}
@@ -154,7 +163,7 @@ namespace TopPos.DeviceDiscovery
 			}
 		}
 
-		private static string? WriteLog(string logDirectory, DetectionReport report)
+		private static string? WriteLog(string logDirectory, DetectionReport report, string networkLog)
 		{
 			try {
 				Directory.CreateDirectory(logDirectory);
@@ -166,6 +175,10 @@ namespace TopPos.DeviceDiscovery
 				foreach (var attempt in report.Attempts) {
 					writer.WriteLine($"--- {attempt.Role} {attempt.Location} {attempt.BaudRate}: {attempt.Result}");
 					writer.Write(attempt.Output);
+				}
+				if (networkLog.Length > 0) {
+					writer.WriteLine("--- mreža");
+					writer.Write(networkLog);
 				}
 				writer.WriteLine();
 				writer.WriteLine(report.ToJson());
