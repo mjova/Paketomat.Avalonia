@@ -30,7 +30,7 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		[Theory]
-		[InlineData("--write")]			// upis još ne postoji: nepoznat argument, ne tiho ignorisan
+		[InlineData("--nepoznato")]
 		[InlineData("--serial")]
 		[InlineData("--config", "--json")]
 		public void Wrong_detect_arguments_are_rejected(params string[] rest)

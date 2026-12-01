@@ -69,6 +69,23 @@ namespace TopPos.Platform
 		}
 
 		/// <summary>
+		/// Novi sadržaj postojećeg fajla bez trenutka u kome je prazan ili polovičan; vlasnik, grupa i prava ostaju (Linux),
+		/// simbolička veza se odbija (<see cref="IOException"/>).
+		/// </summary>
+		public static void ReplaceFileAtomically(string path, byte[] content)
+		{
+			if (OperatingSystem.IsLinux()) {
+				LinuxAtomicFile.Replace(path, content);
+				return;
+			}
+			if (OperatingSystem.IsWindows()) {
+				WindowsAtomicFile.Replace(path, content);
+				return;
+			}
+			throw Unsupported();
+		}
+
+		/// <summary>
 		/// Režim bez UI-a piše u konzolu iz koje je pokrenut: na Windows-u se <c>WinExe</c> kači na nju (pre prvog pristupa
 		/// <see cref="Console"/>-u); na Linuxu konzola već postoji.
 		/// </summary>

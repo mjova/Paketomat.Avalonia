@@ -6,6 +6,9 @@ namespace TopPos.DeviceDiscovery
 		/// <summary>Izveštaj kao JSON na standardnom izlazu (tok probe ide na standardnu grešku).</summary>
 		public bool Json { get; init; }
 
+		/// <summary>Nađene uređaje upisati u konfiguraciju (<see cref="ConfigurationWriter"/>).</summary>
+		public bool Write { get; init; }
+
 		/// <summary><c>app-configuration.json</c>; bez njega iz foldera konfiguracije platforme.</summary>
 		public string? ConfigPath { get; init; }
 
@@ -22,6 +25,12 @@ namespace TopPos.DeviceDiscovery
 	/// <summary>Jedna proba serijskog porta u podprocesu (<c>--detect-probe</c>).</summary>
 	public sealed record SerialProbeRequest(SerialProbeKind Kind, string Port, int BaudRate, string? ConfigPath);
 
+	/// <summary>
+	/// Upis izveštaja (<c>--detect-apply</c>, kao root): izveštaj, konfiguracija koju određuje pozivalac (ne izveštaj) i oblik
+	/// izlaza.
+	/// </summary>
+	public sealed record ApplyRequest(string ReportPath, string? ConfigPath, bool Json);
+
 	/// <summary>Poziv podprocesa: proba i PID detekcije koja ga je pokrenula (podproces radi samo dok ona radi).</summary>
 	public sealed record SerialProbeInvocation(SerialProbeRequest Request, int ParentProcessId);
 
@@ -30,13 +39,17 @@ namespace TopPos.DeviceDiscovery
 	{
 		public const string Detect = "--detect";
 		public const string Probe = "--detect-probe";
+
+		/// <summary><c>--detect-apply &lt;izveštaj.json&gt;</c>: upis izveštaja detekcije u konfiguraciju (<c>detect.sh --write</c>, kao root).</summary>
+		public const string Apply = "--detect-apply";
 		public const int DefaultTcpPort = 4001;
 
 		public const string Usage =
 			"""
 			Detekcija uređaja paketomata (kiosk mora biti zaustavljen):
-			  TopPos.Kiosk --detect [--json] [--config <app-configuration.json>] [--serial <port>]... [--range <opseg>]... [--tcp-port <n>]
+			  TopPos.Kiosk --detect [--json] [--write] [--config <app-configuration.json>] [--serial <port>]... [--range <opseg>]... [--tcp-port <n>]
 			    --json      izveštaj kao JSON
+			    --write     uređaje nađene tačno jednom upisati u konfiguraciju (pre toga rezervna kopija .bak)
 			    --config    konfiguracija (podrazumevano iz foldera konfiguracije)
 			    --serial    proba samo zadati port (može više puta); bez njega svi serijski portovi uređaja
 			    --range     mrežni kontroler traži i u ovom opsegu (192.168.0.0/24 ili 192.168.0.178; može više puta),
@@ -46,7 +59,30 @@ namespace TopPos.DeviceDiscovery
 			nekog uređaja) nije izvršena.
 			""";
 
-		public static bool IsDetection(IReadOnlyList<string> args) => args.Count > 0 && (args[0] == Detect || args[0] == Probe);
+		public static bool IsDetection(IReadOnlyList<string> args) => args.Count > 0 && (args[0] == Detect || args[0] == Probe || args[0] == Apply);
+
+		/// <summary><c>--detect-apply &lt;izveštaj.json&gt; [--config &lt;app-configuration.json&gt;] [--json]</c>.</summary>
+		public static ApplyRequest ParseApply(IReadOnlyList<string> args)
+		{
+			if (args.Count < 2 || args[0] != Apply || args[1].StartsWith("--", StringComparison.Ordinal)) {
+				throw new ArgumentException($"Očekivano: {Apply} <izveštaj.json> [--config <app-configuration.json>] [--json]");
+			}
+			string? configPath = null;
+			bool json = false;
+			for (int i = 2; i < args.Count; i++) {
+				switch (args[i]) {
+					case "--config":
+						configPath = Value(args, ref i);
+						break;
+					case "--json":
+						json = true;
+						break;
+					default:
+						throw new ArgumentException($"Nepoznat argument: {args[i]}");
+				}
+			}
+			return new ApplyRequest(args[1], configPath, json);
+		}
 
 		public static DetectionOptions ParseDetect(IReadOnlyList<string> args)
 		{
@@ -54,6 +90,7 @@ namespace TopPos.DeviceDiscovery
 				throw new ArgumentException($"Očekivan {Detect}.");
 			}
 			bool json = false;
+			bool write = false;
 			string? configPath = null;
 			var serialPorts = new List<string>();
 			var ranges = new List<string>();
@@ -62,6 +99,9 @@ namespace TopPos.DeviceDiscovery
 				switch (args[i]) {
 					case "--json":
 						json = true;
+						break;
+					case "--write":
+						write = true;
 						break;
 					case "--config":
 						configPath = Value(args, ref i);
@@ -82,7 +122,7 @@ namespace TopPos.DeviceDiscovery
 						throw new ArgumentException($"Nepoznat argument: {args[i]}");
 				}
 			}
-			return new DetectionOptions { Json = json, ConfigPath = configPath, SerialPorts = serialPorts, Ranges = ranges, TcpPort = tcpPort };
+			return new DetectionOptions { Json = json, Write = write, ConfigPath = configPath, SerialPorts = serialPorts, Ranges = ranges, TcpPort = tcpPort };
 		}
 
 		public static SerialProbeInvocation ParseProbe(IReadOnlyList<string> args)

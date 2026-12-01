@@ -56,6 +56,7 @@ namespace TopPos.DeviceDiscovery
 			// njih i adresa koju javljaju dva modula su napomena za tehničara.
 			var buModules = await probes.DiscoverBuModulesAsync(scan.UdpSubnets, cancellationToken);
 			var macByAddress = new Dictionary<uint, string>();
+			var conflicted = new HashSet<uint>();
 			var buCandidates = new List<IPAddress>();
 			foreach (var group in buModules.GroupBy(bu => NetworkRanges.ToUInt(bu.Address))) {
 				var address = group.First().Address;
@@ -63,6 +64,7 @@ namespace TopPos.DeviceDiscovery
 				progress.WriteLine($"  UDP {NetworkProbes.ZNetComDiscoveryPort}: BU {address}, MAC {string.Join(", ", macs)}");
 				if (macs.Count > 1) {
 					report.Notes.Add($"Adresu {address} javlja više BU modula (MAC {string.Join(", ", macs)}): sukob adresa, podesiti različite adrese ZNetCom alatom.");
+					conflicted.Add(group.Key);
 				}
 				else {
 					macByAddress[group.Key] = macs[0];
@@ -102,6 +104,8 @@ namespace TopPos.DeviceDiscovery
 				}, ""));
 				if (identity is ControllerIdentity.NCU24L or ControllerIdentity.NCU16L) {
 					report.Devices.Add(new DetectedDevice(DeviceRole.LockController, identity.ToString(), location, null, mac, "tcp"));
+					// Na adresi sa dva BU modula ne zna se koji je odgovorio: dvosmisleno, ne upisuje se.
+					report.ControllerAddressConflict |= conflicted.Contains(NetworkRanges.ToUInt(host));
 				}
 				else if (buConfirmed) {
 					report.Notes.Add($"BU {host}{(mac != null ? $" (MAC {mac})" : "")}: {Describe(identity)}.");

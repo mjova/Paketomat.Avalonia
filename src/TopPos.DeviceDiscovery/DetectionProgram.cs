@@ -24,9 +24,11 @@ namespace TopPos.DeviceDiscovery
 		{
 			PlatformServices.AttachToParentConsole();
 			try {
-				return args[0] == DetectionCommandLine.Probe
-						? RunProbe(DetectionCommandLine.ParseProbe(args))
-						: RunDetect(DetectionCommandLine.ParseDetect(args));
+				return args[0] switch {
+					DetectionCommandLine.Probe => RunProbe(DetectionCommandLine.ParseProbe(args)),
+					DetectionCommandLine.Apply => RunApply(DetectionCommandLine.ParseApply(args)),
+					_ => RunDetect(DetectionCommandLine.ParseDetect(args)),
+				};
 			}
 			catch (ArgumentException ex) {
 				Console.Error.WriteLine(ex.Message);
@@ -82,7 +84,49 @@ namespace TopPos.DeviceDiscovery
 				Console.Out.WriteLine(options.Json ? report.ToJson() : Environment.NewLine + report.ToText());
 				string? logFile = WriteLog(paths.LogDirectory, report, networkLog.ToString());
 				progress.WriteLine(logFile != null ? $"Log detekcije: {logFile}" : $"Log detekcije nije upisan u {paths.LogDirectory}.");
-				return report.ExitCode;
+				if (!options.Write) {
+					return report.ExitCode;
+				}
+				return WriteConfiguration(configPath, report, progress) ? report.ExitCode : ExitRefused;
+			}
+		}
+
+		/// <summary>
+		/// Upis izveštaja detekcije (<c>detect.sh --write</c>: detekcija kao <c>toppos</c>, upis kao root, jer konfiguracija pripada
+		/// root-u). Cilj određuje pozivalac (<c>--config</c>, inače folder konfiguracije), nikad izveštaj, koji je napisao proces
+		/// korisnika <c>toppos</c>: izveštaj mora da navodi istu konfiguraciju (detekcija ju je pročitala), inače se odbija. Uz
+		/// <c>--json</c> izveštaj ide na standardni izlaz, a opis upisa na standardnu grešku. Izlazni kod kao detekcija, a 2 kad upis
+		/// nije uspeo.
+		/// </summary>
+		private static int RunApply(ApplyRequest request)
+		{
+			DetectionReport report;
+			try {
+				report = DetectionReport.FromJson(File.ReadAllText(request.ReportPath));
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+				Console.Error.WriteLine($"Izveštaj detekcije {request.ReportPath}: {ex.Message}");
+				return ExitRefused;
+			}
+			string configPath = Path.GetFullPath(request.ConfigPath ?? Path.Combine(PlatformServices.AppPaths.ConfigurationDirectory, "app-configuration.json"));
+			var output = request.Json ? Console.Error : Console.Out;
+			Console.Out.WriteLine(request.Json ? report.ToJson() : Environment.NewLine + report.ToText());
+			if (report.ConfigPath == null || Path.GetFullPath(report.ConfigPath) != configPath) {
+				Console.Error.WriteLine($"Konfiguracija {configPath} nije menjana: detekcija nije pročitala nju ({report.ConfigPath ?? "nijednu"}).");
+				return ExitRefused;
+			}
+			return WriteConfiguration(configPath, report, output) ? report.ExitCode : ExitRefused;
+		}
+
+		private static bool WriteConfiguration(string configPath, DetectionReport report, TextWriter output)
+		{
+			try {
+				output.Write(ConfigurationWriter.Apply(configPath, report, DateTime.Now).ToText());
+				return true;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException) {
+				Console.Error.WriteLine($"Konfiguracija {configPath} nije menjana: {ex.Message}");
+				return false;
 			}
 		}
 

@@ -63,6 +63,9 @@ namespace TopPos.DeviceDiscovery
 		/// <summary>BU je potvrđen (UDP ili web interfejs), ali njegov kontroler nije mogao da se proveri (radni port odbija, ne javlja se, šalje bez prestanka).</summary>
 		public bool ControllerUnverified { get; set; }
 
+		/// <summary>Adresu nađenog mrežnog kontrolera javlja više BU modula (različiti MAC): kontroler je dvosmislen, ne upisuje se.</summary>
+		public bool ControllerAddressConflict { get; set; }
+
 		public DeviceStatus StatusOf(DeviceRole role)
 		{
 			if (Skipped.ContainsKey(role)) {
@@ -71,6 +74,7 @@ namespace TopPos.DeviceDiscovery
 			var attempts = Attempts.Where(a => a.Role == role).ToList();
 			return Devices.Count(d => d.Role == role) switch {
 				0 when role == DeviceRole.LockController && ControllerUnverified => DeviceStatus.ProbeFailed,
+				1 when role == DeviceRole.LockController && ControllerAddressConflict => DeviceStatus.Ambiguous,
 				0 when attempts.Count > 0 && attempts.All(a => a.Result is SerialProbeResult.Failed or SerialProbeResult.PortUnavailable) => DeviceStatus.ProbeFailed,
 				0 => DeviceStatus.NotFound,
 				1 => DeviceStatus.Found,
@@ -116,8 +120,45 @@ namespace TopPos.DeviceDiscovery
 				Skipped,
 				Notes,
 				Interrupted,
+				ControllerUnverified,
+				ControllerAddressConflict,
 				Attempts,
 			}, __json);
+
+		/// <summary>
+		/// Izveštaj iz <see cref="ToJson"/> (<c>--detect-apply</c>: upis kao root posle detekcije kao <c>toppos</c>). Dnevnici proba
+		/// nisu u JSON-u. Neispravan sadržaj baca <see cref="InvalidOperationException"/>.
+		/// </summary>
+		public static DetectionReport FromJson(string json)
+		{
+			JsonData data;
+			try {
+				data = JsonSerializer.Deserialize<JsonData>(json, __json) ?? throw new InvalidOperationException("Izveštaj detekcije je prazan.");
+			}
+			catch (JsonException ex) {
+				throw new InvalidOperationException($"Izveštaj detekcije nije ispravan JSON: {ex.Message}", ex);
+			}
+			var report = new DetectionReport {
+				ConfigPath = data.ConfigPath,
+				SerialPorts = data.SerialPorts ?? [],
+				Interrupted = data.Interrupted,
+				ControllerUnverified = data.ControllerUnverified,
+				ControllerAddressConflict = data.ControllerAddressConflict,
+			};
+			report.Devices.AddRange(data.Devices ?? []);
+			report.Notes.AddRange(data.Notes ?? []);
+			foreach (var (role, reason) in data.Skipped ?? []) {
+				report.Skipped[role] = reason;
+			}
+			report.Attempts.AddRange((data.Attempts ?? []).Select(a => new ProbeAttempt(a.Role, a.Location, a.BaudRate, a.Result, "")));
+			return report;
+		}
+
+		private sealed record JsonData(string? ConfigPath, List<SerialPortInfo>? SerialPorts, List<DetectedDevice>? Devices,
+									   Dictionary<DeviceRole, string>? Skipped, List<string>? Notes, bool Interrupted, bool ControllerUnverified,
+									   bool ControllerAddressConflict, List<JsonAttempt>? Attempts);
+
+		private sealed record JsonAttempt(DeviceRole Role, string Location, int? BaudRate, SerialProbeResult Result);
 
 		public static string RoleName(DeviceRole role) => role switch {
 			DeviceRole.PosTerminal => "POS terminal:",

@@ -292,6 +292,7 @@ namespace TopPos.Kiosk.Tests
 
 			Assert.Contains(report.Notes, note => note.Contains("sukob adresa"));
 			Assert.Null(Assert.Single(report.Devices).Device);	// odgovor se ne pripisuje nijednom MAC-u
+			Assert.Equal(DeviceStatus.Ambiguous, report.StatusOf(DeviceRole.LockController));	// i ne upisuje se
 		}
 
 		[Fact]
