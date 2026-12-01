@@ -80,13 +80,109 @@ namespace TopPos.Kiosk.Tests
 				"Pos /dev/ttyS2 9600", "Pos /dev/ttyS2 115200", "Pos /dev/ttyS3 9600", "Pos /dev/ttyS3 115200",
 				"Pos /dev/ttyS4 9600", "Pos /dev/ttyS4 115200",
 				"BarcodeScanner /dev/ttyS2 9600", "BarcodeScanner /dev/ttyS4 9600", "BarcodeScanner /dev/ttyS4 115200",
+				"Serial /dev/ttyS4 115200", "Serial /dev/ttyS4 9600", "SerialDailyExpress /dev/ttyS4 115200", "SerialDailyExpress /dev/ttyS4 9600",
 			], runner.Calls);
 			Assert.All(runner.Requests, r => Assert.Equal("/etc/a.json", r.ConfigPath));
 			Assert.Equal(new DetectedDevice(DeviceRole.PosTerminal, "POS", "/dev/ttyS3", 115200, "/dev/ttyS3", "uart"),
 						 Assert.Single(report.Devices, d => d.Role == DeviceRole.PosTerminal));
 			Assert.Equal(DeviceStatus.Found, report.StatusOf(DeviceRole.BarcodeScanner));
-			Assert.Equal(DeviceStatus.Skipped, report.StatusOf(DeviceRole.LockController));
-			Assert.Equal(1, report.ExitCode);	// kontroler još nije tražen
+			Assert.Equal(DeviceStatus.Skipped, report.StatusOf(DeviceRole.LockController));	// mrežni se još ne traže
+			Assert.Contains("mrežni", report.Skipped[DeviceRole.LockController]);
+			Assert.Equal(1, report.ExitCode);
+		}
+
+		[Fact]
+		public async Task Serial_controller_is_found_on_a_free_port_with_its_type()
+		{
+			var runner = new FakeRunner(r => (r.Kind, r.Port, r.BaudRate) switch {
+				(SerialProbeKind.Pos, "/dev/ttyS3", 9600) => SerialProbeResult.Found,
+				(SerialProbeKind.BarcodeScanner, "/dev/ttyS2", 9600) => SerialProbeResult.Found,
+				(SerialProbeKind.SerialDailyExpress, "/dev/ttyUSB0", 9600) => SerialProbeResult.Found,
+				_ => SerialProbeResult.NotFound,
+			});
+			var ports = Ports("/dev/ttyS2", "/dev/ttyS3", "/dev/ttyUSB0");
+
+			var report = await new DeviceDetector(runner, TextWriter.Null).DetectAsync(ports, null, CancellationToken.None);
+
+			Assert.Equal(new DetectedDevice(DeviceRole.LockController, "SerialDailyExpress", "/dev/ttyUSB0", 9600, "/dev/ttyUSB0", "uart"),
+						 Assert.Single(report.Devices, d => d.Role == DeviceRole.LockController));
+			Assert.Equal(0, report.ExitCode);
+			Assert.Contains("/dev/ttyUSB0, 9600, SerialDailyExpress", report.ToText());
+			// Kontroler se traži samo na portu koji je ostao slobodan posle POS-a i skenera.
+			Assert.DoesNotContain(runner.Requests, r => r.Kind is SerialProbeKind.Serial or SerialProbeKind.SerialDailyExpress && r.Port != "/dev/ttyUSB0");
+		}
+
+		[Fact]
+		public async Task Controller_answering_both_serial_protocols_is_ambiguous()
+		{
+			var runner = new FakeRunner(r => r.Kind is SerialProbeKind.Serial or SerialProbeKind.SerialDailyExpress ? SerialProbeResult.Found : SerialProbeResult.NotFound);
+
+			var report = await new DeviceDetector(runner, TextWriter.Null).DetectAsync(Ports("/dev/ttyS0"), null, CancellationToken.None);
+
+			Assert.Equal(DeviceStatus.Ambiguous, report.StatusOf(DeviceRole.LockController));
+			Assert.Equal(["Serial", "SerialDailyExpress"], report.Devices.Where(d => d.Role == DeviceRole.LockController).Select(d => d.Type));
+		}
+
+		[Fact]
+		public async Task Port_that_does_not_open_is_not_probed_for_the_second_controller_type()
+		{
+			var runner = new FakeRunner(r => r.Kind == SerialProbeKind.Serial ? SerialProbeResult.PortUnavailable : SerialProbeResult.NotFound);
+
+			await new DeviceDetector(runner, TextWriter.Null).DetectAsync(Ports("/dev/ttyS0"), null, CancellationToken.None);
+
+			Assert.Equal(["Serial /dev/ttyS0 115200"], runner.Calls.Where(c => c.StartsWith("Serial", StringComparison.Ordinal)));
+		}
+
+		[Fact]
+		public async Task Failed_probe_at_one_speed_does_not_skip_the_other_speed_or_type()
+		{
+			var runner = new FakeRunner(r => (r.Kind, r.BaudRate) switch {
+				(SerialProbeKind.Serial, 115200) => SerialProbeResult.Failed,
+				(SerialProbeKind.SerialDailyExpress, 9600) => SerialProbeResult.Found,
+				_ => SerialProbeResult.NotFound,
+			});
+
+			var report = await new DeviceDetector(runner, TextWriter.Null).DetectAsync(Ports("/dev/ttyUSB0"), null, CancellationToken.None);
+
+			Assert.Equal(["Serial /dev/ttyUSB0 115200", "Serial /dev/ttyUSB0 9600", "SerialDailyExpress /dev/ttyUSB0 115200", "SerialDailyExpress /dev/ttyUSB0 9600"],
+						 runner.Calls.Where(c => c.StartsWith("Serial", StringComparison.Ordinal)));
+			Assert.Equal("SerialDailyExpress", Assert.Single(report.Devices).Type);
+		}
+
+		// ---- okviri kontrolera ----
+
+		[Fact]
+		public void Controller_probes_send_only_the_status_request_of_their_protocol()
+		{
+			Assert.Equal([0x02, 0x01, 0xDD, 0x00, 0x00, 0x00, 0x00, 0x03], SerialProbes.SerialStatusRequest);
+			Assert.Equal([0x02, 0x00, 0xDD, 0xFF, 0x00, 0x00, 0x00, 0x03], SerialProbes.DailyExpressStatusRequest);
+		}
+
+		[Fact]
+		public void Serial_status_response_must_answer_DD_for_module_one()
+		{
+			byte[] valid = [0x06, 0x01, 0xDD, 0, 0, 0, 0, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0x06, 0x01, 0xDD, 0, 0, 0, 0, 0x03];
+			Assert.True(SerialProbes.IsSerialStatusResponse(valid));
+
+			Assert.False(SerialProbes.IsSerialStatusResponse(With(valid, 2, 0xBB)));		// odgovor na drugu komandu
+			Assert.False(SerialProbes.IsSerialStatusResponse(With(valid, 18, 0xBB)));
+			Assert.False(SerialProbes.IsSerialStatusResponse(With(valid, 1, 0x09)));		// drugi modul
+			Assert.False(SerialProbes.IsSerialStatusResponse(With(valid, 16, 0x15)));		// NAK umesto ACK
+			Assert.False(SerialProbes.IsSerialStatusResponse(valid.AsSpan(0, 23)));
+		}
+
+		[Fact]
+		public void DailyExpress_status_response_must_answer_DD_from_address_zero()
+		{
+			byte[] valid = [0x06, 0x00, 0xDD, 0xFF, 0, 0, 0, 0x03, 0, 0, 0, 0, 0, 0, 0, 0];
+			Assert.True(SerialProbes.IsDailyExpressStatusResponse(valid));
+
+			// Dva spojena odgovora na BB (status jednih vrata) imaju iste markere kao odgovor na DD.
+			byte[] twoSingleDoorAnswers = [0x06, 0x00, 0xBB, 0x01, 0x00, 0, 0, 0x03, 0x06, 0x00, 0xBB, 0x02, 0x00, 0, 0, 0x03];
+			Assert.False(SerialProbes.IsDailyExpressStatusResponse(twoSingleDoorAnswers));
+			Assert.False(SerialProbes.IsDailyExpressStatusResponse(With(valid, 1, 0x01)));		// druga adresa
+			Assert.False(SerialProbes.IsDailyExpressStatusResponse(With(valid, 7, 0x00)));		// bez ETX
+			Assert.False(SerialProbes.IsDailyExpressStatusResponse(valid.AsSpan(0, 15)));
 		}
 
 		[Fact]
@@ -102,9 +198,9 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		[Fact]
-		public async Task Failed_port_is_not_retried_at_other_speeds_but_timeout_is()
+		public async Task Port_that_does_not_open_is_not_retried_at_other_speeds_but_timeout_is()
 		{
-			var runner = new FakeRunner(r => r.Port == "/dev/ttyS0" ? SerialProbeResult.Failed : SerialProbeResult.TimedOut);
+			var runner = new FakeRunner(r => r.Port == "/dev/ttyS0" ? SerialProbeResult.PortUnavailable : SerialProbeResult.TimedOut);
 
 			var report = await new DeviceDetector(runner, TextWriter.Null).DetectAsync(Ports("/dev/ttyS0", "/dev/ttyS1"), null, CancellationToken.None);
 
@@ -217,6 +313,7 @@ namespace TopPos.Kiosk.Tests
 			var failed = await Sh("echo greska >&2; exit 2").RunAsync(request, CancellationToken.None);
 			Assert.Equal(SerialProbeResult.Failed, failed.Result);
 			Assert.Contains("greska", failed.Output);
+			Assert.Equal(SerialProbeResult.PortUnavailable, (await Sh("exit 3").RunAsync(request, CancellationToken.None)).Result);
 			// Argumenti probe stižu podprocesu ($1…)
 			var echoed = await Sh("echo \"$@\"").RunAsync(request, CancellationToken.None);
 			Assert.Contains($"--detect-probe Pos --port /dev/ttyS0 --baud 9600 --parent {Environment.ProcessId}", echoed.Output);
@@ -257,6 +354,13 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(SerialProbeResult.Failed, outcome.Result);
 		}
 
+		private static byte[] With(byte[] data, int index, byte value)
+		{
+			var copy = data.ToArray();
+			copy[index] = value;
+			return copy;
+		}
+
 		private static ProcessSerialProbeRunner Sh(string script) => new("/bin/sh", ["-c", script, "sh"], _ => TimeSpan.FromSeconds(10));
 
 		private static void Tty(string sys, string name, string? type)
@@ -282,4 +386,4 @@ namespace TopPos.Kiosk.Tests
 			}
 		}
 	}
-}
+}

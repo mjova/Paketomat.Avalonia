@@ -123,4 +123,4 @@ namespace TopPos.DeviceDiscovery
 			return args[++i];
 		}
 	}
-}
+}

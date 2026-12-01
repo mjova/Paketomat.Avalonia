@@ -16,6 +16,9 @@ namespace TopPos.DeviceDiscovery
 	{
 		public const int ExitRefused = 2;
 
+		/// <summary>Izlazni kod podprocesa probe: port se ne otvara.</summary>
+		public const int ExitPortUnavailable = 3;
+
 		public static int Run(string[] args)
 		{
 			PlatformServices.AttachToParentConsole();
@@ -75,7 +78,7 @@ namespace TopPos.DeviceDiscovery
 		}
 
 		/// <summary>
-		/// Izlazni kod: 0 uređaj odgovara, 1 ne odgovara, 2 proba nije izvršena. Dnevnik probe ide na standardnu grešku. Proba radi
+		/// Izlazni kod: 0 uređaj odgovara, 1 ne odgovara, 2 proba nije izvršena, 3 port se ne otvara. Dnevnik probe ide na standardnu grešku. Proba radi
 		/// samo za detekciju koja drži bravu kioska: odbija se kad brava nije zauzeta (ručno pokretanje), a proces se gasi čim
 		/// detekcija nestane (npr. ubijena), da ne bi držao port posle oslobađanja brave.
 		/// </summary>
@@ -112,7 +115,7 @@ namespace TopPos.DeviceDiscovery
 			}
 			catch (SerialPortUnavailableException ex) {
 				logger.LogError(ex.Message);
-				return 2;
+				return ExitPortUnavailable;
 			}
 			catch (Exception ex) {
 				logger.LogError(ex, $"Proba {request.Kind} na {request.Port} ({request.BaudRate}) nije izvršena.");
@@ -174,4 +177,4 @@ namespace TopPos.DeviceDiscovery
 			}
 		}
 	}
-}
+}

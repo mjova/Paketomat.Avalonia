@@ -21,4 +21,4 @@ namespace TopPos.DeviceDiscovery
 			}
 		}
 	}
-}
+}

@@ -61,7 +61,7 @@ namespace TopPos.DeviceDiscovery
 			}
 			var attempts = Attempts.Where(a => a.Role == role).ToList();
 			return Devices.Count(d => d.Role == role) switch {
-				0 when attempts.Count > 0 && attempts.All(a => a.Result == SerialProbeResult.Failed) => DeviceStatus.ProbeFailed,
+				0 when attempts.Count > 0 && attempts.All(a => a.Result is SerialProbeResult.Failed or SerialProbeResult.PortUnavailable) => DeviceStatus.ProbeFailed,
 				0 => DeviceStatus.NotFound,
 				1 => DeviceStatus.Found,
 				_ => DeviceStatus.Ambiguous,
@@ -137,4 +137,4 @@ namespace TopPos.DeviceDiscovery
 		private static string Describe(SerialPortInfo port)
 			=> port.Device == port.Path ? $"{port.Path} ({port.Kind})" : $"{port.Path} ({port.Kind}, {port.Device})";
 	}
-}
+}

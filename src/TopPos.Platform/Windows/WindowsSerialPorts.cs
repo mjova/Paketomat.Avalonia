@@ -15,4 +15,4 @@ namespace TopPos.Platform.Windows
 						 .Select(name => new SerialPortInfo(name, name, "com"))
 						 .ToList();
 	}
-}
+}

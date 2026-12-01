@@ -75,4 +75,4 @@ namespace TopPos.Platform.Linux
 			return int.TryParse(name[Prefix(device).Length..], out int number) ? number : int.MaxValue;
 		}
 	}
-}
+}

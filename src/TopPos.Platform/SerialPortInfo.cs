@@ -7,4 +7,4 @@ namespace TopPos.Platform
 	/// (<c>/dev/ttyUSB0</c>), <paramref name="Kind"/> vrsta porta: <c>uart</c> (RS232 na ploči), <c>usb</c> ili <c>com</c> (Windows).
 	/// </summary>
 	public sealed record SerialPortInfo(string Path, string Device, string Kind);
-}
+}

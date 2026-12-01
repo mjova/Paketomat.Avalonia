@@ -12,8 +12,10 @@ namespace TopPos.DeviceDiscovery
 		NotFound,
 		/// <summary>Proba nije završila u roku (podproces je ugašen).</summary>
 		TimedOut,
-		/// <summary>Proba nije mogla da se izvrši: port se ne otvara (ne postoji, zauzet, bez prava) ili greška podprocesa.</summary>
+		/// <summary>Proba nije izvršena (greška probe ili podprocesa); druga brzina ili vrsta probe može da uspe.</summary>
 		Failed,
+		/// <summary>Port se ne otvara (ne postoji, zauzet, bez prava): ostale probe na njemu se preskaču.</summary>
+		PortUnavailable,
 	}
 
 	/// <summary>Ishod probe i njen dnevnik (izlaz podprocesa) za log detekcije.</summary>
@@ -27,7 +29,7 @@ namespace TopPos.DeviceDiscovery
 	/// <summary>
 	/// Svaka proba u svom podprocesu istog programa (<c>--detect-probe</c>), koji se gasi posle roka. ECR biblioteka drži stanje u
 	/// statičkim poljima i na uređaju koji odgovara ne-ACK bajtovima piše u nedogled (otkazivanje je ne prekida); kraj procesa
-	/// oslobađa i port koji takva proba drži. Izlazni kod podprocesa: 0 nađen, 1 nije, 2 greška.
+	/// oslobađa i port koji takva proba drži. Izlazni kod podprocesa: 0 nađen, 1 nije, 2 greška, 3 port se ne otvara.
 	/// </summary>
 	public sealed class ProcessSerialProbeRunner(string fileName, IReadOnlyList<string> leadingArguments, Func<SerialProbeKind, TimeSpan> deadline)
 		: ISerialProbeRunner
@@ -96,6 +98,7 @@ namespace TopPos.DeviceDiscovery
 			var result = process.ExitCode switch {
 				0 => SerialProbeResult.Found,
 				1 => SerialProbeResult.NotFound,
+				DetectionProgram.ExitPortUnavailable => SerialProbeResult.PortUnavailable,
 				_ => SerialProbeResult.Failed,
 			};
 			return new SerialProbeOutcome(result, Text(output));
@@ -139,9 +142,12 @@ namespace TopPos.DeviceDiscovery
 			try {
 				return new SerialProbeOutcome(await probe ? SerialProbeResult.Found : SerialProbeResult.NotFound, "");
 			}
+			catch (SerialPortUnavailableException ex) {
+				return new SerialProbeOutcome(SerialProbeResult.PortUnavailable, ex.Message);
+			}
 			catch (Exception ex) {
 				return new SerialProbeOutcome(SerialProbeResult.Failed, ex.Message);
 			}
 		}
 	}
-}
+}
