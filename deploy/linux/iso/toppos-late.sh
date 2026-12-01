@@ -49,7 +49,7 @@ if [ -f "$src/agent/paketomat-agent.deb" ]; then
 	chmod 0700 "/target$agent_state" "/target$agent_state/update"
 	cp "$src/agent/paketomat-agent.deb" "/target$agent_state/update/installed.deb"
 	chmod 0600 "/target$agent_state/update/installed.deb"
-	in-target $offline apt-get install -y "$agent_state/update/installed.deb"
+	in-target $offline apt-get install -y --no-install-recommends "$agent_state/update/installed.deb"
 	: > "/target$agent_state/prvi-boot"
 fi
 

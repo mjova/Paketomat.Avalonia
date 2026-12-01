@@ -48,7 +48,7 @@ for tool in xorriso cpio gzip curl gpg gpgv apt-get apt-cache dpkg-scanpackages 
 done
 [ -f "$keyring" ] || die "Nema $keyring. Jednom: sudo apt-get install debian-archive-keyring"
 if [ -n "$agent_zip" ]; then
-	for tool in unzip jq dpkg-deb stat; do
+	for tool in unzip jq dpkg-deb dpkg stat; do
 		command -v "$tool" > /dev/null || die "Za --agent nema alata $tool. Jednom: sudo apt-get install unzip jq"
 	done
 	[ -f "$agent_zip" ] || die "--agent: nema $agent_zip."
@@ -239,20 +239,26 @@ apt-get -qq update
 icu=$(apt-cache search --names-only '^libicu[0-9]+$' | awk '{ print $1 }' | sort -V | tail -n 1)
 [ -n "$icu" ] || die "Paket libicuNN nije nađen."
 wanted="$(printf '%s\n' "$packages_txt" | grep -v '^#' | xargs) $icu $(grep -v '^#' "$here/dodatni-paketi.txt" | xargs)"
-# Zavisnosti agenta (Depends iz .deb-a): od alternativa ulazi prva koju arhiva ima (npr. libssl3t64, ne libssl3).
+# Zavisnosti agenta (Depends iz .deb-a): od alternativa ulazi prva koju arhiva ima (npr. libssl3t64, ne libssl3), i to
+# u verziji koja zadovoljava ograničenje (npr. „(>= 2.36)") — inače bi ISO nastao, a instalacija na mašini pala.
 if [ -n "$agent_zip" ]; then
+	version_limit='\(([<>=]+)[[:space:]]*([^[:space:])]+)\)'
 	IFS=',' read -ra groups <<< "$(dpkg-deb -f "$agent_deb" Depends)"
 	for group in "${groups[@]}"; do
 		pick=
 		IFS='|' read -ra alternatives <<< "$group"
 		for alternative in "${alternatives[@]}"; do
-			alternative=$(printf '%s' "${alternative%%(*}" | xargs)
-			if apt-cache show --no-all-versions "$alternative" > /dev/null 2>&1; then
-				pick=$alternative
-				break
+			name=$(printf '%s' "${alternative%%(*}" | xargs)
+			available=$(apt-cache show --no-all-versions "$name" 2> /dev/null | awk '/^Version:/ { print $2; exit }') || true
+			[ -n "$available" ] || continue
+			if [[ "$alternative" =~ $version_limit ]] \
+				&& ! dpkg --compare-versions "$available" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; then
+				continue
 			fi
+			pick=$name
+			break
 		done
-		[ -n "$pick" ] || die "Zavisnost agenta '$(printf '%s' "$group" | xargs)' nije u arhivi $codename."
+		[ -n "$pick" ] || die "Zavisnost agenta '$(printf '%s' "$group" | xargs)' nije u arhivi $codename (ili nije u traženoj verziji)."
 		wanted+=" $pick"
 	done
 fi
