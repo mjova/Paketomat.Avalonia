@@ -227,6 +227,10 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       novih sesija u jednom koraku pre `systemctl stop` (`ShutdownApplication`, izlaz 75); posle E2E 4c i deinstalacije
       (agent 1.4.21, 30.11.2026) `ShutdownApplication` se prihvata i u Idle (kiosk bez operativnog paketomata od pokretanja);
       E2E `4.0.0-proba6-idle` na Kiosk4 30.11.2026: u Idle bez kontrolera restart, stop i deinstalacija prošli bez Force
+- [x] Detekcija uređaja za tehničara (zahtev korisnika 1.12.2026): `TopPos.Kiosk --detect` / `detect.sh [--write]` — POS,
+      skener, serijski (Serial, SerialDailyExpress) i mrežni kontroleri (NCU16L/NCU24L iza BU: UDP, web interfejs, radni
+      port), samo upiti za čitanje; upis u konfiguraciju atomski, pod bravom instalacije (`doc/deploy-linux.md`). E2E na
+      Kiosk3 sa simulatorima 1.12.2026; na pravom hardveru (POS, skener, BU) još nije probano
 - [ ] Ostatak: potrošnja CPU u praznom hodu na pravom hardveru (na VM-u ~60 % jezgra, llvmpipe; `renderD128`
       Permission denied); ISO prelazi na `.deb`; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na
       VM-u bez Agenta

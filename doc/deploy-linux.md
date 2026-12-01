@@ -194,6 +194,45 @@ sudo systemctl reboot
 `podesi-kiosk.sh` upisuje konfiguraciju (provera JSON-a), nudi izbor serijskih portova (kao `hw-proba`), menja ime
 računara i uključuje boot u kiosk. Privremeno je, dok ne stigne konačan način podešavanja mašine.
 
+## Detekcija uređaja
+
+Tehničar pronalazi POS terminal, barkod skener i kontroler brava (zahtev korisnika 1.12.2026), i po želji ih upisuje u
+konfiguraciju. Ide uz program u svakom izdanju:
+```
+sudo systemctl stop toppos-kiosk
+sudo /opt/toppos-kiosk/current/detect.sh            # samo izveštaj
+sudo /opt/toppos-kiosk/current/detect.sh --write    # i upis u /etc/toppos-kiosk/app-configuration.json
+sudo systemctl start toppos-kiosk
+```
+Opcije: `--json` (izveštaj kao JSON), `--serial <port>` (samo zadati portovi), `--range <opseg>` (mrežni kontroler i u
+opsegu, npr. `192.168.1.0/24` ili `192.168.1.50`; najviše /22), `--tcp-port <n>` (radni port BU-a, podrazumevano 4001).
+Izlaz: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 detekcija ili upis nije izvršen (i kad je
+prekinuta sa Ctrl+C). Log: `/var/log/toppos-kiosk/detekcija-*.log`.
+
+Šta se proba, redom (port na kome je uređaj nađen se dalje ne proba):
+1. **POS terminal** na svim serijskim portovima (9600, 115200): upit broja terminala (ReturnTID), nije plaćanje.
+2. **Barkod skener** (9600, 115200): upit podešavanja.
+3. **Serijski kontroler** (Serial i SerialDailyExpress, 115200, 9600): upit stanja vrata prvog modula (DD).
+4. **Mrežni kontroler** (NCU16L, NCU24L iza BU modula), samo ako serijski nije nađen: ZNetCom UDP upit (port 8800, BU javlja
+   IP i MAC i kad je van podmreže), web interfejs BU-a (port 80, `Zlgmcu`), a tek ako se BU ne javi ni jednim — provera
+   radnog porta na svim adresama podmreže. Na nađenoj adresi jedna veza i upit stanja (NCU24L, pa NCU16L).
+
+Probe samo čitaju; komande za otvaranje, restart i podešavanje se nikad ne šalju. Serijski portovi su oni koje uređaj
+stvarno ima: `ttyS*` samo sa pravim UART-om, USB adapteri pod stabilnim imenom iz `/dev/serial/by-id`.
+
+`--write` upisuje samo uređaj nađen tačno jednom: port i brzinu (POS, skener, serijski kontroler), tip kontrolera i
+adresu BU-a. Ostatak konfiguracije ostaje; `PosTerminal.TerminalInstalled` se ne menja (samo napomena). Pre upisa nastaje
+kopija `app-configuration.json.<vreme>.bak`; zamena je atomska, vlasnik i prava ostaju (`root:toppos 640`). Upis radi
+root pod bravom instalacije (`/opt/toppos-kiosk/.install.lock`), a detekcija kao korisnik `toppos`; potrebna je postojeća
+konfiguracija (šablon sa instalacije ili sa portala).
+
+Na šta paziti:
+- Kiosk mora biti zaustavljen: drži serijske portove i jedinu TCP vezu BU-a (skripta i program to proveravaju).
+- Port na kome je drugi uređaj koji stalno šalje podatke zaustavlja probu POS-a tek posle roka (50 s po brzini).
+- BU koji odbija vezu ili je van pretraženih adresa ostaje u napomenama izveštaja; adresu BU-a podesiti ZNetCom alatom
+  ili ponoviti sa `--range`.
+- Posle detekcije BU prima novu vezu tek posle ~1,5 s (kiosk se ionako pokreće kasnije).
+
 ## Kiosk ili desktop pri boot-u
 
 ```
