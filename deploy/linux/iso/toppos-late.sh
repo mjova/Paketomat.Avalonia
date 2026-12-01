@@ -38,6 +38,21 @@ cp "$src"/toppos-kiosk-*.tar.gz "/target$setup/"
 in-target sh -c "cd $setup && tar -xzf toppos-kiosk-*.tar.gz && rm toppos-kiosk-*.tar.gz"
 in-target sh -c "cd $setup/toppos-kiosk-* && $offline ./install.sh"
 
+# Agent (samo ISO napravljen sa --agent): isti koraci kao prva instalacija iz portala, bez mreže. Kopija paketa u
+# update/installed.deb je obavezna (agent bez nje odbija samonadogradnju). postinst u chroot-u samo uključuje servis;
+# agent prvi put startuje na prvom boot-u, na pravom hardveru. Oznaka prvi-boot: agent traži kod za upis i pokazuje ga
+# na tty1 dok operater ne odobri mašinu u portalu (ODL-067 u ServiceAgent-u).
+if [ -f "$src/agent/paketomat-agent.deb" ]; then
+	echo "Agent $(cat "$src/agent/verzija")"
+	agent_state=/var/lib/paketomat-agent
+	mkdir -p "/target$agent_state/update"
+	chmod 0700 "/target$agent_state" "/target$agent_state/update"
+	cp "$src/agent/paketomat-agent.deb" "/target$agent_state/update/installed.deb"
+	chmod 0600 "/target$agent_state/update/installed.deb"
+	in-target $offline apt-get install -y "$agent_state/update/installed.deb"
+	: > "/target$agent_state/prvi-boot"
+fi
+
 # Izvori za kasnija ažuriranja (mreža) se uključuju tek pri prvom boot-u: završni koraci instalera posle late_command
 # (apt-cdrom-setup) pokreću apt-get update nad aktivnim izvorima, a instalacija ne sme da zavisi od mreže.
 cat > /target/etc/apt/toppos-izvori.list << EOF

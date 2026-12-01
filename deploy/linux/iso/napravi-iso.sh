@@ -4,6 +4,10 @@
 # potvrda brisanja diska. Konfiguracija mašine se daje posle prvog boot-a (podesi-kiosk.sh).
 #   deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x64.tar.gz
 #       [--iso <debian-13.x-amd64-netinst.iso>] [--korisnik servis] [--izlaz Installer/iso]
+#       [--agent <PaketomatServiceAgent_Setup_<verzija>_linux.zip>]
+# --agent: potpisan paket ServiceAgent-a (isti ZIP koji ide na portal; potpis se proverava ključem agent-signing.pub kao
+# na serveru). Agent se instalira uz kiosk i na prvom boot-u pokazuje kod za upis u flotu na tty1 (ODL-067 u
+# ServiceAgent-u). Za --agent jednom i: sudo apt-get install unzip jq. Bez --agent ISO je kao ranije.
 # Radi na Linuxu (Debian/Ubuntu, i WSL) kao običan korisnik. Jednom: sudo apt-get install xorriso cpio debian-archive-keyring
 # Lozinka servisnog korisnika se kuca pri pravljenju (ili TOPPOS_ISO_LOZINKA_HES = heš iz `openssl passwd -6`); u ISO ide
 # samo heš. ISO zato nije za javno deljenje i ostaje van git-a (Installer/).
@@ -26,9 +30,11 @@ package=
 iso=
 user=servis
 out_dir="$root/Installer/iso"
+agent_zip=
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--paket) package="$2"; shift 2 ;;
+		--agent) agent_zip="$2"; shift 2 ;;
 		--iso) iso="$2"; shift 2 ;;
 		--korisnik) user="$2"; shift 2 ;;
 		--izlaz) out_dir="$2"; shift 2 ;;
@@ -41,6 +47,13 @@ for tool in xorriso cpio gzip curl gpg gpgv apt-get apt-cache dpkg-scanpackages 
 	command -v "$tool" > /dev/null || die "Nema alata $tool. Jednom: sudo apt-get install xorriso cpio dpkg-dev curl gpg openssl"
 done
 [ -f "$keyring" ] || die "Nema $keyring. Jednom: sudo apt-get install debian-archive-keyring"
+if [ -n "$agent_zip" ]; then
+	for tool in unzip jq dpkg-deb stat; do
+		command -v "$tool" > /dev/null || die "Za --agent nema alata $tool. Jednom: sudo apt-get install unzip jq"
+	done
+	[ -f "$agent_zip" ] || die "--agent: nema $agent_zip."
+	agent_zip=$(cd "$(dirname "$agent_zip")" && pwd)/$(basename "$agent_zip")
+fi
 [ -n "$package" ] && [ -f "$package" ] || die "--paket: paket kioska iz publish.sh (toppos-kiosk-*-linux-x64.tar.gz)."
 package=$(cd "$(dirname "$package")" && pwd)/$(basename "$package")
 case "$(basename "$package")" in
@@ -87,6 +100,52 @@ say "Paket kioska $label"
 packages_txt=$(tar -xzOf "$package" --wildcards '*/paketi.txt' 2> /dev/null) \
 	|| die "U paketu nema paketi.txt (paket je stariji od ISO podrške) — napraviti nov sa deploy/linux/publish.sh."
 tar -tzf "$package" --wildcards '*/install.sh' > /dev/null || die "U paketu nema install.sh."
+
+# ─── Agent (--agent): ista provera kao na serveru (ServiceAgent, InstallerPackageVerifier) ─────────────────────────────
+# Potpisan manifest (release-info.json + release-info.sig), pa svaki fajl u ZIP-u sa spiska, iste veličine i SHA256.
+if [ -n "$agent_zip" ]; then
+	say "Agent $(basename "$agent_zip")"
+	agent_key="$here/agent-signing.pub"
+	[ -f "$agent_key" ] || die "Nema $agent_key (javni ključ izdanja agenta)."
+	agent_dir="$work/agent"
+	mkdir "$agent_dir"
+	entries=$(unzip -Z1 "$agent_zip") || die "--agent: ZIP se ne čita."
+	# Ravna imena bez duplikata: raspakivanje ne izlazi iz foldera i ne gazi proveren fajl neproverenim.
+	while IFS= read -r entry; do
+		[[ "$entry" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || die "--agent: nedozvoljeno ime u ZIP-u: $entry"
+	done <<< "$entries"
+	[ -z "$(printf '%s\n' "$entries" | sort | uniq -di)" ] || die "--agent: dupla stavka u ZIP-u."
+	unzip -q "$agent_zip" release-info.json release-info.sig -d "$agent_dir" \
+		|| die "--agent: u ZIP-u nema release-info.json i release-info.sig (potpisan manifest)."
+	manifest="$agent_dir/release-info.json"
+	# RSA-SHA256 (PKCS#1 v1.5) nad prefiksom i tačnim bajtovima manifesta, pre nego što se ijedno polje uzme u obzir.
+	{ printf 'Paketomat package manifest v1\n'; cat "$manifest"; } > "$agent_dir/potpisano"
+	openssl dgst -sha256 -verify "$agent_key" -signature "$agent_dir/release-info.sig" "$agent_dir/potpisano" > /dev/null \
+		|| die "--agent: potpis manifesta nije ispravan."
+	[ "$(jq -r '.product' "$manifest")" = "Paketomat ServiceAgent" ] || die "--agent: paket nije ServiceAgent."
+	[ "$(jq -r '.platform' "$manifest")" = linux ] || die "--agent: paket nije za Linux."
+	[ "$(jq -r '.install.type' "$manifest")" = deb ] || die "--agent: paket nije .deb."
+	agent_version=$(jq -r '.version' "$manifest")
+	[[ "$agent_version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || die "--agent: neispravna verzija '$agent_version'."
+	declared=$(jq -r '.files[].fileName' "$manifest" | sort)
+	present=$(printf '%s\n' "$entries" | grep -vxE 'release-info\.(json|sig)' | sort)
+	[ -n "$declared" ] && [ "$declared" = "$present" ] || die "--agent: fajlovi u ZIP-u se ne poklapaju sa manifestom."
+	while IFS= read -r name; do
+		unzip -q "$agent_zip" "$name" -d "$agent_dir"
+		size=$(jq -r --arg n "$name" '.files[] | select(.fileName == $n) | .size' "$manifest")
+		sum=$(jq -r --arg n "$name" '.files[] | select(.fileName == $n) | .hash' "$manifest")
+		[ "$(stat -c %s "$agent_dir/$name")" = "$size" ] || die "--agent: veličina fajla $name ne odgovara manifestu."
+		[ "$(sha256sum "$agent_dir/$name" | cut -d' ' -f1)" = "${sum,,}" ] || die "--agent: SHA256 fajla $name ne odgovara manifestu."
+	done <<< "$declared"
+	agent_deb="$agent_dir/$(jq -r '.installer.fileName' "$manifest")"
+	[[ "$agent_deb" == *.deb ]] && [ -f "$agent_deb" ] || die "--agent: instaler iz manifesta nije .deb sa spiska."
+	[ "$(head -c 7 "$agent_deb")" = '!<arch>' ] || die "--agent: instaler nije ispravan .deb."
+	[ "$(dpkg-deb -f "$agent_deb" Package)" = paketomat-agent ] && [ "$(dpkg-deb -f "$agent_deb" Version)" = "$agent_version" ] \
+		&& [ "$(dpkg-deb -f "$agent_deb" Architecture)" = "$arch" ] \
+		|| die "--agent: .deb nije paketomat-agent $agent_version za $arch."
+	echo "Agent $agent_version: potpis manifesta i SHA256 u redu."
+	out="$out_dir/toppos-paketomat-debian$version-$label-agent$agent_version.iso"
+fi
 
 # ─── Zvanični netinst ISO, proveren potpisom Debian CD ključa (i kad je dat sa --iso) ────────────────────────────────
 # Aktuelno izdanje je u debian-cd/current, ranija tačkasta izdanja u cdimage/archive/<verzija>.
@@ -180,6 +239,23 @@ apt-get -qq update
 icu=$(apt-cache search --names-only '^libicu[0-9]+$' | awk '{ print $1 }' | sort -V | tail -n 1)
 [ -n "$icu" ] || die "Paket libicuNN nije nađen."
 wanted="$(printf '%s\n' "$packages_txt" | grep -v '^#' | xargs) $icu $(grep -v '^#' "$here/dodatni-paketi.txt" | xargs)"
+# Zavisnosti agenta (Depends iz .deb-a): od alternativa ulazi prva koju arhiva ima (npr. libssl3t64, ne libssl3).
+if [ -n "$agent_zip" ]; then
+	IFS=',' read -ra groups <<< "$(dpkg-deb -f "$agent_deb" Depends)"
+	for group in "${groups[@]}"; do
+		pick=
+		IFS='|' read -ra alternatives <<< "$group"
+		for alternative in "${alternatives[@]}"; do
+			alternative=$(printf '%s' "${alternative%%(*}" | xargs)
+			if apt-cache show --no-all-versions "$alternative" > /dev/null 2>&1; then
+				pick=$alternative
+				break
+			fi
+		done
+		[ -n "$pick" ] || die "Zavisnost agenta '$(printf '%s' "$group" | xargs)' nije u arhivi $codename."
+		wanted+=" $pick"
+	done
+fi
 echo "Traženi paketi: $wanted"
 # Osnovni sistem (prioriteti required i important, koje instaler postavlja sa netinst-a) ide u repozitorijum u aktuelnim
 # verzijama: toppos-late.sh ga prvo nadogradi (dist-upgrade), pa novi paketi ne traže verziju koje nema (npr. udev uz
@@ -217,6 +293,12 @@ fi
 unset APT_CONFIG
 
 cp "$package" "$stage/toppos/"
+# Agent: toppos-late.sh ga instalira samo ako je ovde.
+if [ -n "$agent_zip" ]; then
+	mkdir "$stage/toppos/agent"
+	cp "$agent_deb" "$stage/toppos/agent/paketomat-agent.deb"
+	echo "$agent_version" > "$stage/toppos/agent/verzija"
+fi
 grep -v '^#' "$here/dodatni-paketi.txt" > "$stage/toppos/dodatni-paketi.txt"
 echo "$codename" > "$stage/toppos/izdanje"
 # ID izrade, isti u initrd-u i na ISO-u: toppos-early.sh proverava da je montiran baš ovaj ISO.
@@ -296,3 +378,4 @@ mv "$out.part" "$out"
 say "Gotovo: $out ($(du -h "$out" | cut -f1))"
 [ "$bios" -eq 1 ] || echo "UPOZORENJE: ISO nema isolinux — boot samo preko UEFI-ja."
 echo "Korisnik: $user (sudo). U ISO-u je heš lozinke — ne deliti javno."
+[ -z "$agent_zip" ] || echo "Agent $agent_version: na prvom boot-u kod za upis na tty1, odobrava se u portalu (Hosts → Pending)."
