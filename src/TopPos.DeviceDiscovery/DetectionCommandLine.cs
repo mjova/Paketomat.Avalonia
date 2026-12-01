@@ -1,0 +1,126 @@
+namespace TopPos.DeviceDiscovery
+{
+	/// <summary>Opcije detekcije (<c>--detect</c>).</summary>
+	public sealed class DetectionOptions
+	{
+		/// <summary>Izveštaj kao JSON na standardnom izlazu (tok probe ide na standardnu grešku).</summary>
+		public bool Json { get; init; }
+
+		/// <summary><c>app-configuration.json</c>; bez njega iz foldera konfiguracije platforme.</summary>
+		public string? ConfigPath { get; init; }
+
+		/// <summary>Probaju se samo ovi serijski portovi, umesto svih koje platforma nađe.</summary>
+		public IReadOnlyList<string> SerialPorts { get; init; } = [];
+	}
+
+	/// <summary>Jedna proba serijskog porta u podprocesu (<c>--detect-probe</c>).</summary>
+	public sealed record SerialProbeRequest(SerialProbeKind Kind, string Port, int BaudRate, string? ConfigPath);
+
+	/// <summary>Poziv podprocesa: proba i PID detekcije koja ga je pokrenula (podproces radi samo dok ona radi).</summary>
+	public sealed record SerialProbeInvocation(SerialProbeRequest Request, int ParentProcessId);
+
+	/// <summary>Argumenti komandne linije režima bez UI-a. Neispravan argument baca <see cref="ArgumentException"/> sa porukom za tehničara.</summary>
+	public static class DetectionCommandLine
+	{
+		public const string Detect = "--detect";
+		public const string Probe = "--detect-probe";
+
+		public const string Usage =
+			"""
+			Detekcija uređaja paketomata (kiosk mora biti zaustavljen):
+			  TopPos.Kiosk --detect [--json] [--config <app-configuration.json>] [--serial <port>]...
+			    --json     izveštaj kao JSON
+			    --config   konfiguracija (podrazumevano iz foldera konfiguracije)
+			    --serial   proba samo zadati port (može više puta); bez njega svi serijski portovi uređaja
+			Izlazni kod: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 detekcija (ili sve probe
+			nekog uređaja) nije izvršena.
+			""";
+
+		public static bool IsDetection(IReadOnlyList<string> args) => args.Count > 0 && (args[0] == Detect || args[0] == Probe);
+
+		public static DetectionOptions ParseDetect(IReadOnlyList<string> args)
+		{
+			if (args.Count == 0 || args[0] != Detect) {
+				throw new ArgumentException($"Očekivan {Detect}.");
+			}
+			bool json = false;
+			string? configPath = null;
+			var serialPorts = new List<string>();
+			for (int i = 1; i < args.Count; i++) {
+				switch (args[i]) {
+					case "--json":
+						json = true;
+						break;
+					case "--config":
+						configPath = Value(args, ref i);
+						break;
+					case "--serial":
+						serialPorts.Add(Value(args, ref i));
+						break;
+					default:
+						throw new ArgumentException($"Nepoznat argument: {args[i]}");
+				}
+			}
+			return new DetectionOptions { Json = json, ConfigPath = configPath, SerialPorts = serialPorts };
+		}
+
+		public static SerialProbeInvocation ParseProbe(IReadOnlyList<string> args)
+		{
+			if (args.Count < 2 || args[0] != Probe) {
+				throw new ArgumentException($"Očekivan {Probe} <vrsta>.");
+			}
+			if (!Enum.TryParse(args[1], ignoreCase: false, out SerialProbeKind kind) || !Enum.IsDefined(kind)) {
+				throw new ArgumentException($"Nepoznata vrsta probe: {args[1]}");
+			}
+			string? port = null;
+			int? baudRate = null;
+			string? configPath = null;
+			int? parent = null;
+			for (int i = 2; i < args.Count; i++) {
+				switch (args[i]) {
+					case "--port":
+						port = Value(args, ref i);
+						break;
+					case "--baud":
+						string value = Value(args, ref i);
+						baudRate = int.TryParse(value, out int parsed) && parsed > 0 ? parsed : throw new ArgumentException($"Neispravna brzina: {value}");
+						break;
+					case "--config":
+						configPath = Value(args, ref i);
+						break;
+					case "--parent":
+						string pid = Value(args, ref i);
+						parent = int.TryParse(pid, out int parsedPid) && parsedPid > 0 ? parsedPid : throw new ArgumentException($"Neispravan PID: {pid}");
+						break;
+					default:
+						throw new ArgumentException($"Nepoznat argument: {args[i]}");
+				}
+			}
+			var request = new SerialProbeRequest(kind, port ?? throw new ArgumentException("Nedostaje --port."),
+												 baudRate ?? throw new ArgumentException("Nedostaje --baud."), configPath);
+			return new SerialProbeInvocation(request, parent ?? throw new ArgumentException("Nedostaje --parent (proba se pokreće samo iz --detect)."));
+		}
+
+		public static IReadOnlyList<string> ProbeArguments(SerialProbeRequest request, int parentProcessId)
+		{
+			var invariant = System.Globalization.CultureInfo.InvariantCulture;
+			var args = new List<string> {
+				Probe, request.Kind.ToString(), "--port", request.Port, "--baud", request.BaudRate.ToString(invariant),
+				"--parent", parentProcessId.ToString(invariant),
+			};
+			if (request.ConfigPath != null) {
+				args.Add("--config");
+				args.Add(request.ConfigPath);
+			}
+			return args;
+		}
+
+		private static string Value(IReadOnlyList<string> args, ref int i)
+		{
+			if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal)) {
+				throw new ArgumentException($"{args[i]} traži vrednost.");
+			}
+			return args[++i];
+		}
+	}
+}

@@ -74,9 +74,10 @@ printf '%s\n' "$label" > "$stage/app/paketomat.ver"
 
 cp deploy/linux/install.sh deploy/linux/uninstall.sh deploy/linux/paketi.txt deploy/linux/boot-mode.sh deploy/linux/podesi-kiosk.sh \
 	deploy/linux/toppos-kiosk.service "$stage/"
-cp deploy/linux/kiosk-session.sh "$stage/app/"
+cp deploy/linux/kiosk-session.sh deploy/linux/detect.sh "$stage/app/"
 # Prava izvršavanja ne zavise od checkout-a (Windows ih ne čuva); install.sh ih ionako postavlja na uređaju.
-chmod 755 "$stage/install.sh" "$stage/uninstall.sh" "$stage/boot-mode.sh" "$stage/podesi-kiosk.sh" "$stage/app/kiosk-session.sh" "$stage/app/TopPos.Kiosk"
+chmod 755 "$stage/install.sh" "$stage/uninstall.sh" "$stage/boot-mode.sh" "$stage/podesi-kiosk.sh" "$stage/app/kiosk-session.sh" "$stage/app/detect.sh" \
+	"$stage/app/TopPos.Kiosk"
 
 tar -C artifacts -czf "artifacts/$name.tar.gz" "$name"
 echo "Paket: artifacts/$name.tar.gz"

@@ -56,6 +56,29 @@ namespace TopPos.Platform
 			throw Unsupported();
 		}
 
+		/// <summary>Serijski portovi uređaja za detekciju (<c>--detect</c>); prazno kad ih nema.</summary>
+		public static IReadOnlyList<SerialPortInfo> ListSerialPorts()
+		{
+			if (OperatingSystem.IsWindows()) {
+				return WindowsSerialPorts.List();
+			}
+			if (OperatingSystem.IsLinux()) {
+				return new LinuxSerialPorts().List();
+			}
+			throw Unsupported();
+		}
+
+		/// <summary>
+		/// Režim bez UI-a piše u konzolu iz koje je pokrenut: na Windows-u se <c>WinExe</c> kači na nju (pre prvog pristupa
+		/// <see cref="Console"/>-u); na Linuxu konzola već postoji.
+		/// </summary>
+		public static void AttachToParentConsole()
+		{
+			if (OperatingSystem.IsWindows()) {
+				WindowsConsole.AttachToParent();
+			}
+		}
+
 		private static IProcessInfo CreateProcessInfo()
 		{
 			if (OperatingSystem.IsWindows()) {

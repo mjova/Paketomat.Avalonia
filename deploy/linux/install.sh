@@ -140,7 +140,7 @@ install -d -m 755 -o root -g root "$prefix/releases"
 fix_release_permissions() {	# <folder izdanja>
 	chown -R root:root "$1"
 	chmod -R u+rwX,go=rX "$1"
-	chmod 755 "$1/TopPos.Kiosk" "$1/kiosk-session.sh"
+	chmod 755 "$1/TopPos.Kiosk" "$1/kiosk-session.sh" "$1/detect.sh"
 }
 if [ "$complete_existing" -eq 0 ]; then
 	staging=$(mktemp -d "$prefix/releases/.staging-XXXXXX")

@@ -1,0 +1,176 @@
+using System.Diagnostics;
+using System.Globalization;
+using Flatsoft.Common;
+using Microsoft.Extensions.Logging;
+using TopPos.Kiosk;
+using TopPos.Platform;
+
+namespace TopPos.DeviceDiscovery
+{
+	/// <summary>
+	/// Ulaz režima bez UI-a (<c>Program.Main</c> pre Avalonia-e): <c>--detect</c> (tehničar) i <c>--detect-probe</c> (podproces jedne
+	/// probe). Detekcija uzima bravu jedne instance kao kiosk: ne radi dok kiosk drži portove i vezu sa kontrolerom, a kiosk ne
+	/// može da se pokrene usred detekcije.
+	/// </summary>
+	public static class DetectionProgram
+	{
+		public const int ExitRefused = 2;
+
+		public static int Run(string[] args)
+		{
+			PlatformServices.AttachToParentConsole();
+			try {
+				return args[0] == DetectionCommandLine.Probe
+						? RunProbe(DetectionCommandLine.ParseProbe(args))
+						: RunDetect(DetectionCommandLine.ParseDetect(args));
+			}
+			catch (ArgumentException ex) {
+				Console.Error.WriteLine(ex.Message);
+				Console.Error.WriteLine(DetectionCommandLine.Usage);
+				return ExitRefused;
+			}
+		}
+
+		private static int RunDetect(DetectionOptions options)
+		{
+			IDisposable? instance;
+			try {
+				instance = PlatformServices.SingleInstanceGuard.TryAcquire();
+			}
+			catch (InvalidOperationException ex) {
+				Console.Error.WriteLine(ex.Message);
+				return ExitRefused;
+			}
+			if (instance == null) {
+				Console.Error.WriteLine("Kiosk (ili druga detekcija) radi i drži uređaje. Zaustaviti ga pa ponoviti (Linux: sudo systemctl stop toppos-kiosk).");
+				return ExitRefused;
+			}
+			using (instance) {
+				var paths = PlatformServices.AppPaths;
+				string configPath = Path.GetFullPath(options.ConfigPath ?? Path.Combine(paths.ConfigurationDirectory, "app-configuration.json"));
+				string? usableConfigPath = null;
+				if (File.Exists(configPath)) {
+					if (Utility.ReadConfiguration<AppConfiguration>(configPath, out var exception) != null) {
+						usableConfigPath = configPath;
+					}
+					else {
+						Console.Error.WriteLine($"Konfiguracija {configPath} nije čitljiva ({exception?.Message}); probe koriste podrazumevana podešavanja.");
+					}
+				}
+
+				var ports = options.SerialPorts.Count > 0
+								? DistinctDevices(options.SerialPorts.Select(port => new SerialPortInfo(port, ResolveDevice(port), "zadat")))
+								: PlatformServices.ListSerialPorts();
+
+				// Tok probe: uz tekstualni izveštaj na standardni izlaz, uz JSON na standardnu grešku (izlaz ostaje čist JSON).
+				var progress = options.Json ? Console.Error : Console.Out;
+				var detector = new DeviceDetector(ProcessSerialProbeRunner.ForCurrentProcess(), progress);
+				var report = detector.DetectAsync(ports, usableConfigPath, CancellationToken.None).GetAwaiter().GetResult();
+
+				Console.Out.WriteLine(options.Json ? report.ToJson() : Environment.NewLine + report.ToText());
+				string? logFile = WriteLog(paths.LogDirectory, report);
+				progress.WriteLine(logFile != null ? $"Log detekcije: {logFile}" : $"Log detekcije nije upisan u {paths.LogDirectory}.");
+				return report.ExitCode;
+			}
+		}
+
+		/// <summary>
+		/// Izlazni kod: 0 uređaj odgovara, 1 ne odgovara, 2 proba nije izvršena. Dnevnik probe ide na standardnu grešku. Proba radi
+		/// samo za detekciju koja drži bravu kioska: odbija se kad brava nije zauzeta (ručno pokretanje), a proces se gasi čim
+		/// detekcija nestane (npr. ubijena), da ne bi držao port posle oslobađanja brave.
+		/// </summary>
+		private static int RunProbe(SerialProbeInvocation invocation)
+		{
+			var request = invocation.Request;
+			var logger = new TextWriterLogger(Console.Error);
+			if (!WatchParent(invocation.ParentProcessId)) {
+				logger.LogError($"Detekcija (PID {invocation.ParentProcessId}) ne radi; proba se pokreće samo iz --detect.");
+				return 2;
+			}
+			try {
+				using var unexpected = PlatformServices.SingleInstanceGuard.TryAcquire();
+				if (unexpected != null) {
+					logger.LogError("Brava kioska nije zauzeta: proba se pokreće samo iz --detect.");
+					return 2;
+				}
+			}
+			catch (InvalidOperationException ex) {
+				logger.LogError(ex.Message);
+				return 2;
+			}
+			try {
+				AppConfiguration? configuration = null;
+				if (request.ConfigPath != null) {
+					configuration = Utility.ReadConfiguration<AppConfiguration>(request.ConfigPath, out var exception);
+					if (configuration == null) {
+						logger.LogWarning($"Konfiguracija {request.ConfigPath} nije čitljiva ({exception?.Message}); podrazumevana podešavanja.");
+					}
+				}
+				ECR.Configuration.logDirectory = Path.Combine(PlatformServices.AppPaths.LogDirectory, "ECR");
+				bool found = SerialProbes.RunAsync(request, configuration, logger, CancellationToken.None).GetAwaiter().GetResult();
+				return found ? 0 : 1;
+			}
+			catch (SerialPortUnavailableException ex) {
+				logger.LogError(ex.Message);
+				return 2;
+			}
+			catch (Exception ex) {
+				logger.LogError(ex, $"Proba {request.Kind} na {request.Port} ({request.BaudRate}) nije izvršena.");
+				return 2;
+			}
+		}
+
+		/// <summary><c>false</c> = proces ne postoji. Inače pozadinska nit gasi probu kad proces završi.</summary>
+		private static bool WatchParent(int parentProcessId)
+		{
+			Process parent;
+			try {
+				parent = Process.GetProcessById(parentProcessId);
+			}
+			catch (ArgumentException) {
+				return false;
+			}
+			new Thread(() => {
+				parent.WaitForExit();
+				Environment.Exit(2);
+			}) { IsBackground = true, Name = "Detekcija: roditelj" }.Start();
+			return true;
+		}
+
+		/// <summary>Isti uređaj zadat pod dva imena (npr. by-id i ttyUSB0, COM3 i com3) proba se jednom.</summary>
+		private static List<SerialPortInfo> DistinctDevices(IEnumerable<SerialPortInfo> ports)
+			=> ports.DistinctBy(port => OperatingSystem.IsWindows() ? port.Device.ToUpperInvariant() : port.Device).ToList();
+
+		private static string ResolveDevice(string port)
+		{
+			try {
+				return File.ResolveLinkTarget(port, returnFinalTarget: true)?.FullName ?? port;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {
+				return port;
+			}
+		}
+
+		private static string? WriteLog(string logDirectory, DetectionReport report)
+		{
+			try {
+				Directory.CreateDirectory(logDirectory);
+				string file = Path.Combine(logDirectory, $"detekcija-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.log");
+				// Uvek nov fajl (ne prati postojeće ime ni link).
+				using var writer = new StreamWriter(new FileStream(file, FileMode.CreateNew, FileAccess.Write));
+				writer.WriteLine(report.ToText());
+				foreach (var attempt in report.Attempts) {
+					writer.WriteLine($"--- {attempt.Role} {attempt.Location} {attempt.BaudRate}: {attempt.Result}");
+					writer.Write(attempt.Output);
+				}
+				writer.WriteLine();
+				writer.WriteLine(report.ToJson());
+				return file;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+				Console.Error.WriteLine(ex.Message);
+				return null;
+			}
+		}
+	}
+}

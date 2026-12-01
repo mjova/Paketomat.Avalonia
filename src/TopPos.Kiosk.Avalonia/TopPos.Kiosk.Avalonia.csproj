@@ -39,6 +39,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\TopPos.DeviceDiscovery\TopPos.DeviceDiscovery.csproj" />
     <ProjectReference Include="..\TopPos.Kiosk.Core\TopPos.Kiosk.Core.csproj" />
     <ProjectReference Include="..\TopPos.LockController.NCU16L\TopPos.LockController.NCU16L.csproj" />
     <ProjectReference Include="..\TopPos.LockController.NCU24L\TopPos.LockController.NCU24L.csproj" />

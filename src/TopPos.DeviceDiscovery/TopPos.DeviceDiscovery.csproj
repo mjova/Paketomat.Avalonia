@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+  Detekcija uređaja paketomata (TopPos.Kiosk sa argumentom detect, tasks/todo.md „Detekcija uređaja“): POS terminal, barkod skener i
+  kontroler brava, samo upitima koji čitaju stanje. Režim istog programa, bez UI-a; pokreće ga tehničar dok kiosk ne radi.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\TopPos.Kiosk.Core\TopPos.Kiosk.Core.csproj" />
+    <ProjectReference Include="..\TopPos.Platform\TopPos.Platform.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TopPos.Kiosk.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -24,6 +24,7 @@
     <ProjectReference Include="..\..\src\TopPos.LockController.NCU24L\TopPos.LockController.NCU24L.csproj" />
     <ProjectReference Include="..\..\src\TopPos.LockController.Serial\TopPos.LockController.Serial.csproj" />
     <!-- Pravi ECR parser/serijalizator i PosClient kioska: okviri simulatora moraju da prođu kroz kod kioska. -->
+    <ProjectReference Include="..\..\src\TopPos.DeviceDiscovery\TopPos.DeviceDiscovery.csproj" />
     <ProjectReference Include="..\..\src\TopPos.ECR\TopPos.ECR.csproj" />
     <ProjectReference Include="..\..\src\TopPos.Kiosk.Core\TopPos.Kiosk.Core.csproj" />
     <ProjectReference Include="..\..\src\TopPos.PenPosService\TopPos.PenPosService.csproj" />

@@ -3,6 +3,7 @@
     <Project Path="src/Flatsoft.Common/Flatsoft.Common.csproj" />
     <Project Path="src/Flatsoft.Common.UI/Flatsoft.Common.UI.csproj" />
     <Project Path="src/TopPos.Agent.Contracts/TopPos.Agent.Contracts.csproj" />
+    <Project Path="src/TopPos.DeviceDiscovery/TopPos.DeviceDiscovery.csproj" />
     <Project Path="src/TopPos.ECR/TopPos.ECR.csproj" />
     <Project Path="src/TopPos.Kiosk.Avalonia/TopPos.Kiosk.Avalonia.csproj" />
     <Project Path="src/TopPos.Kiosk.Core/TopPos.Kiosk.Core.csproj" />

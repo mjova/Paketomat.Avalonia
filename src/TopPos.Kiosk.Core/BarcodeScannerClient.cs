@@ -8,7 +8,7 @@ using Flatsoft.Net.Serial;
 
 namespace TopPos.Kiosk
 {
-	public class BarcodeScannerClient
+	public class BarcodeScannerClient : IDisposable
 	{
 		private readonly BarcodeScannerConfiguration _configuration;
 		private readonly SerialClient _serialClient;
@@ -116,6 +116,16 @@ namespace TopPos.Kiosk
 		}
 
 		public Func<string, ValueTask>? OnBarcodeSent { get; set; }
+
+		/// <summary>
+		/// v4: zatvara port (kiosk drži skener do kraja procesa i ne zove ga; detekcija uređaja proba više brzina na istom portu).
+		/// </summary>
+		public void Dispose()
+		{
+			EnterCommandMode();
+			_serialClient.Dispose();
+			GC.SuppressFinalize(this);
+		}
 
 		public void EnterCommandMode()
 		{

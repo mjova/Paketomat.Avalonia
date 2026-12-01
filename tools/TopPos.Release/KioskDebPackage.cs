@@ -40,7 +40,7 @@ namespace TopPos.Release
 
 		/// <summary>Izvršni fajlovi u izdanju (putanje u odnosu na stage folder).</summary>
 		private static readonly string[] __executables = [
-			"install.sh", "uninstall.sh", "boot-mode.sh", "podesi-kiosk.sh", "app/TopPos.Kiosk", "app/kiosk-session.sh", "app/createdump",
+			"install.sh", "uninstall.sh", "boot-mode.sh", "podesi-kiosk.sh", "app/TopPos.Kiosk", "app/kiosk-session.sh", "app/detect.sh", "app/createdump",
 		];
 
 		/// <summary>

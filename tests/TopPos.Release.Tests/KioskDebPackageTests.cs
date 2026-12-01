@@ -16,6 +16,7 @@ namespace TopPos.Release.Tests
 			Write("app/paketomat.ver", "4.0.3\n");
 			Write("app/TopPos.Kiosk", "ELF");
 			Write("app/kiosk-session.sh", "#!/bin/sh\n");
+			Write("app/detect.sh", "#!/usr/bin/env bash\n");
 			Write("app/libSkiaSharp.so", "so");
 			Write("app/Languages/sr/sr.lang", "Šifra");
 			Write("install.sh", "#!/usr/bin/env bash\n");
@@ -92,6 +93,7 @@ namespace TopPos.Release.Tests
 			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/uninstall.sh"]);
 			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/app/TopPos.Kiosk"]);
 			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/app/kiosk-session.sh"]);
+			Assert.Equal(DebModes.Executable, files["./usr/lib/toppos-kiosk/paket/app/detect.sh"]);
 			Assert.Equal(DebModes.Regular, files["./usr/lib/toppos-kiosk/paket/app/libSkiaSharp.so"]);
 			Assert.Equal(DebModes.Regular, files["./usr/lib/toppos-kiosk/paket/paketi.txt"]);
 			Assert.Equal("Šifra", Encoding.UTF8.GetString(data.Single(e => e.Name == "./usr/lib/toppos-kiosk/paket/app/Languages/sr/sr.lang").Data));
