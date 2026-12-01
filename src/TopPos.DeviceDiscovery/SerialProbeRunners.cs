@@ -69,6 +69,9 @@ namespace TopPos.DeviceDiscovery
 
 			// WaitForExitAsync čeka i kraj preusmerenog izlaza; proces koji je izašao, a čiji izlaz drži neko drugi (potomak), ne sme
 			// da zadrži detekciju (i bravu kioska): i čekanje posle ubijanja i čekanje izlaza imaju rok.
+			// Ubijena proba ne skine isključivost porta (.NET otvara sa TIOCEXCL, zatvaranje je skida): pravi port (ttyS, ttyUSB)
+			// je kernel oslobađa sa poslednjim zatvaranjem, a pty par simulatora ostaje zauzet dok mu je master otvoren (E2E na
+			// Kiosk3 1.12.2026: dalje probe na tom pty-ju — „port se ne otvara“).
 			using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 			timeout.CancelAfter(deadline(request.Kind));
 			try {

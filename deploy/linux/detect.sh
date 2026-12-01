@@ -18,6 +18,9 @@ if systemctl is-active --quiet toppos-kiosk 2>/dev/null; then
 fi
 
 dir=$(dirname "$(readlink -f "$0")")
+# Folder logova pravi systemd tek pri prvom startu servisa (LogsDirectory=); detekcija posle instalacije, pre prvog starta
+# kiosk-a, pravi ga kao i systemd (vlasnik toppos, 755).
+[ -d /var/log/toppos-kiosk ] || install -d -m 755 -o toppos -g toppos /var/log/toppos-kiosk
 # Kao korisnik servisa (toppos: dialout za serijske portove, čita konfiguraciju, vlasnik foldera logova), ne kao root: log
 # detekcije i ECR log nastaju sa istim vlasnikom kao kiosk-ovi. Folderi isti kao u servisu (toppos-kiosk.service).
 exec runuser -u toppos -- env CONFIGURATION_DIRECTORY=/etc/toppos-kiosk STATE_DIRECTORY=/var/lib/toppos-kiosk \

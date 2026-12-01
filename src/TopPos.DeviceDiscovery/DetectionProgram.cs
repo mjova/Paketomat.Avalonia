@@ -155,7 +155,8 @@ namespace TopPos.DeviceDiscovery
 		{
 			try {
 				Directory.CreateDirectory(logDirectory);
-				string file = Path.Combine(logDirectory, $"detekcija-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.log");
+				// PID u imenu: dve detekcije u istoj sekundi (druga odbijena zbog brave) ne dele ime.
+				string file = Path.Combine(logDirectory, $"detekcija-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}-{Environment.ProcessId}.log");
 				// Uvek nov fajl (ne prati postojeće ime ni link).
 				using var writer = new StreamWriter(new FileStream(file, FileMode.CreateNew, FileAccess.Write));
 				writer.WriteLine(report.ToText());
