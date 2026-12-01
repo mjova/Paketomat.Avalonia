@@ -16,7 +16,7 @@ bude naslednik v2 na **obe** platforme.
 | UI | **Avalonia UI, besplatni (MIT) paket.** Plaćeni paketi ili XPF samo ako proba pokaže konkretnu potrebu |
 | .NET | **.NET 10 LTS** (.NET 9 izlazi iz podrške 10.11.2026) |
 | Projekat | **Zaseban**: `E:\VS\TopPos\Paketomat.v4.Avalonia`, sopstveni GitHub repo i solution. `Paketomat.v2` (WPF, Windows) ostaje netaknut |
-| Platforme | **Linux i Windows** iz istog koda; platformske razlike u tankom sloju (sekcija 1a) |
+| Platforme | **Samo Linux** (odluka korisnika 1.12.2026; ranije Linux i Windows iz istog koda). Windows paketomati ostaju na v2 dok ih ne zamene Linux mašine; platformski sloj (sekcija 1a) ostaje, uklanjanje Windows dela — backlog „v4 samo za Linux“ |
 | Proba | F0 je **početak pravog projekta**, ne prototip za bacanje; radi se na Linuxu jer je tamo rizik |
 
 ### Posledica zasebnog projekta
@@ -25,10 +25,12 @@ Jezgro (workflow, activator-i, servisi, kontroleri, ECR, PenPOS, ugovor sa Agent
 Isti model kao `Tools/TopPos.Technician` — duplikacija je namerna, ali **vremenski ograničena**.
 
 - Prednost: v2 i produkcija na Windows-u ne trpe nikakav rizik; nema prerade v2 radi apstrakcija.
-- Cena: dok Windows flota ne pređe na v4 (F7), ispravke se prenose ručno između dva koda.
+- Cena: dok poslednji Windows paketomat ne bude zamenjen Linux mašinom, ispravke se prenose ručno između dva koda (F7 je
+  otkazana 1.12.2026).
 - Pravilo: v4 vodi `PORTED_FROM.md` — iz kog v2 commit-a je koji deo kopiran; pri svakom v2 izdanju proveriti šta
   od izmena treba preneti.
-- Posle F7: v2 dobija samo ispravke grešaka dok poslednji Windows paketomat ne pređe, zatim se gasi.
+- Od 1.12.2026: v2 dobija samo ispravke i usklađivanje ponašanja sa Agentom; nove funkcije (čuvar ekrana, prepoznavanje
+  uređaja, čarobnjak) samo u v4. v2 se gasi kad poslednji Windows paketomat bude zamenjen.
 
 ## 1a. Platformski sloj
 
@@ -236,7 +238,10 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [ ] Sva četiri tipa kontrolera, POS, PenPOS/ESIR, barkod, gašenje, nestanak struje
 - [ ] Pun E2E, višednevni burn-in
 
-### F7 — Prelazak Windows flote na v4 (3–5 nedelja, posle uspešnog Linux pilota)
+### F7 — Prelazak Windows flote na v4 — OTKAZANO 1.12.2026
+Odluka korisnika (ServiceAgent ODL-068): v4 samo za Linux; Windows flota prelazi zamenom računara, ne nadogradnjom na v4.
+Stavke ispod ostaju samo kao zapis prvobitnog plana.
+
 - [ ] Windows implementacije platformskog sloja kompletne (kanal ka Agentu sa SID proverom, kraj sesije)
 - [ ] Windows regresija: proveriti da li postojeći FlaUI harness iz v2 radi nad v4 (Avalonia podržava UI Automation
       i `AutomationId` — neprovereno); ako radi, uporedni E2E v2 vs v4
@@ -244,6 +249,28 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       potvrda, konfiguracija)
 - [ ] Pilot na jednom Windows paketomatu, zatim postepeno ostali
 - [ ] v2 prelazi na „samo ispravke grešaka"
+
+### Backlog — v4 samo za Linux (posle otvorenih poslova)
+Odluka korisnika 1.12.2026: v4 se gradi, isporučuje i testira samo za Linux; Windows build v4 ne treba ni za probu.
+Spisak izmena je pripremila ServiceAgent sesija čitanjem repoa (Obsidian `Biz/TopPos/ServiceAgent/backlog/v4 samo za
+Linux — izmene u v4 (plan).md`); redosled bira v4. Odgovori korisnika 1.12.2026:
+- **Testovi jezgra i dalje prolaze i na Windows hostu** (brza zaštita na razvojnoj mašini dok se Windows kôd uklanja);
+  E2E samo na Linux VM-u.
+- **Izdanje i dalje sa Windows mašine** (`deploy/build-release.ps1`, Git Bash za `publish.sh`), samo bez Windows paketa.
+
+Stavke (pregled; proveriti pre rada):
+- [ ] Dokumenti: `AGENTS.md`, `CLAUDE.md`, `README.md`, `doc/release.md`, `doc/e2e.md` — samo Linux
+- [ ] Izdanje: `deploy/windows/` obrisati; `build-release.ps1` bez Windows grane (`-SkipWindows` ukinut);
+      `tools/TopPos.Release` samo `linux`
+- [ ] Platformski sloj: `src/TopPos.Platform/Windows/*` i Windows grane u `PlatformServices` (sloj ostaje); `System.IO.Ports`
+      u `TopPos.Platform`, `VideoLAN.LibVLC.Windows` i `VlcWindows*IncludeFiles`
+- [ ] Uređaji: ECR VID/PID preko Windows Registry → `/dev/serial/by-id`; detekcija bez Windows poređenja imena porta
+- [ ] Kanal: named pipe transport i SID provera; `TopPos.Agent.Contracts` se NE dira (`PipeName` ostaje zbog v2); u v2
+      ugovoru („Transport na Linuxu“, „Odgovor kioska“) red da v4 radi samo na Linuxu — uz potvrdu korisnika
+- [ ] Testovi: FlaUI/Windows E2E, `run-e2e.cmd`, com0com, `net10.0-windows`, `WindowsFact` testovi Windows implementacija;
+      simulatori ostaju na Windows hostu (Kiosk4 ih koristi sa 192.168.0.10)
+- [ ] Provera: build i testovi na Linuxu i jezgro na Windows hostu; izdanje pravi samo `…_linux.zip`;
+      `rg -i "windows|win-x64|IsWindows|NamedPipe|FlaUI|com0com"` — ostaje samo namerno
 
 ## 7. Procena
 
