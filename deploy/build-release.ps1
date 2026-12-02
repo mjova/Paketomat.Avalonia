@@ -74,8 +74,9 @@ if ($dirty) { Write-Host "UPOZORENJE: ima neupisanih izmena - izdanje nece dobit
 # === Verzija ===
 Step "Verzija"
 $probe = [bool]$Version
-# Zvanicno izdanje uvek ima obe platforme (istorija i tag vaze za komplet); jedna platforma samo u probi.
-if (-not $probe -and ($SkipWindows -or $SkipLinux)) { throw "-SkipWindows/-SkipLinux samo uz -Version (proba)." }
+# Zvanicno izdanje uvek ima Linux paket (v4 je samo za Linux od 1.12.2026; build-release.cmd dodaje -SkipWindows); bez
+# Linux paketa samo proba.
+if (-not $probe -and $SkipLinux) { throw "-SkipLinux samo uz -Version (proba)." }
 if ($SkipWindows -and $SkipLinux) { throw "-SkipWindows i -SkipLinux zajedno: nema sta da se gradi." }
 if ($ProbaKvar -and -not ($probe -and $Version -like "*proba*" -and $SkipWindows)) {
 	throw "-ProbaKvar samo uz -Version sa 'proba' i -SkipWindows (kvar je samo u Linux paketu)."
