@@ -35,12 +35,13 @@ in-target $offline apt-get install -y --no-install-recommends $(cat "$src/dodatn
 
 # Kiosk: .deb izdanja, kao nadogradnja kroz portal (dpkg zna paket i verziju od prve instalacije). Zavisnosti rešava apt
 # iz lokalnog repozitorijuma, a postinst instalira izdanje (install.sh --deb). postinst neuspeh install.sh-a samo
-# ispiše, pa se ishod proverava ovde: current mora da pokazuje na izdanje iz paketa.
+# ispiše, pa se ishod proverava ovde: current mora da pokazuje na izdanje iz paketa. current je apsolutan link
+# (/opt/toppos-kiosk/releases/...), pa se čita u chroot-u: kroz /target bi pokazivao na fajl instalera.
 echo "Kiosk $(cat "$src/verzija-kioska")"
 cp "$src/toppos-kiosk.deb" "/target$setup/toppos-kiosk.deb"
 in-target $offline apt-get install -y --no-install-recommends "$setup/toppos-kiosk.deb"
 rm -f "/target$setup/toppos-kiosk.deb"
-[ "$(cat /target/opt/toppos-kiosk/current/paketomat.ver 2> /dev/null)" = "$(cat "$src/verzija-kioska")" ] \
+[ "$(chroot /target cat /opt/toppos-kiosk/current/paketomat.ver 2> /dev/null)" = "$(cat "$src/verzija-kioska")" ] \
 	|| { echo "Kiosk nije instaliran: /opt/toppos-kiosk/current nije izdanje $(cat "$src/verzija-kioska")."; exit 1; }
 
 # Agent (samo ISO napravljen sa --agent): isti koraci kao prva instalacija iz portala, bez mreže. Kopija paketa u
