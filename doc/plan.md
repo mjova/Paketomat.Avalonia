@@ -231,8 +231,10 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       skener, serijski (Serial, SerialDailyExpress) i mrežni kontroleri (NCU16L/NCU24L iza BU: UDP, web interfejs, radni
       port), samo upiti za čitanje; upis u konfiguraciju atomski, pod bravom instalacije (`doc/deploy-linux.md`). E2E na
       Kiosk3 sa simulatorima 1.12.2026; na pravom hardveru (POS, skener, BU) još nije probano
-- [ ] Ostatak: potrošnja CPU u praznom hodu na pravom hardveru (na VM-u ~60 % jezgra, llvmpipe; `renderD128`
-      Permission denied); ISO prelazi na `.deb`; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na
+- [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
+      sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
+      llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps
+      animacija; ISO prelazi na `.deb`; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na
       VM-u bez Agenta
 - [x] Deinstalacija (dogovor sa Agentom 29.11.2026): `/opt/toppos-kiosk/uninstall.sh`, konfiguracija i stanje ostaju,
       zavisnosti `apt-mark manual` (`doc/deploy-linux.md`); E2E kroz portal i Agenta 1.4.21 na Kiosk4 30.11.2026 prošao
