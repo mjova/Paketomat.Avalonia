@@ -5,12 +5,16 @@
 #   deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x64.tar.gz
 #       [--iso <debian-13.x-amd64-netinst.iso>] [--korisnik servis] [--izlaz Installer/iso]
 #       [--agent <PaketomatServiceAgent_Setup_<verzija>_linux.zip>] [--ssh-kljuc <fajl.pub>] [--servisna-prava]
+#       [--rustdesk <rustdesk-unattended-wayland-<verzija>-x86_64.deb>]
 # --agent: potpisan paket ServiceAgent-a (isti ZIP koji ide na portal; potpis se proverava ključem agent-signing.pub kao
 # na serveru). Agent se instalira uz kiosk i na prvom boot-u pokazuje kod za upis u flotu na tty1 (ODL-067 u
 # ServiceAgent-u). Za --agent jednom i: sudo apt-get install unzip jq. Bez --agent ISO je kao ranije.
 # --ssh-kljuc: javni SSH ključ(evi), jedan po redu, u authorized_keys servisnog korisnika (prijava preko SSH-a bez
 # lozinke). --servisna-prava: servisni korisnik dobija sudo bez lozinke (/etc/sudoers.d/toppos-servis) i čita dnevnike
 # (grupe adm i systemd-journal). Obe su za probu flote dok daljinski pristup nije pouzdan; bez njih ISO je kao ranije.
+# --rustdesk: paket RustDesk-a sa GitHub-a (github.com/rustdesk/rustdesk/releases), samo izdanje čiji je SHA256 u
+# rustdesk.sha256. Instalira se sa zavisnostima iz lokalnog repozitorijuma; servis se postavlja, ali ne uključuje —
+# podešavanje (server, ključ, lozinka) i sesiju korisnika toppos na seat0 radi Agent.
 # Radi na Linuxu (Debian/Ubuntu, i WSL) kao običan korisnik. Jednom: sudo apt-get install xorriso cpio debian-archive-keyring
 # Lozinka servisnog korisnika se kuca pri pravljenju (ili TOPPOS_ISO_LOZINKA_HES = heš iz `openssl passwd -6`); u ISO ide
 # samo heš. ISO zato nije za javno deljenje i ostaje van git-a (Installer/).
@@ -36,10 +40,12 @@ out_dir="$root/Installer/iso"
 agent_zip=
 ssh_key_file=
 service_rights=0
+rustdesk_deb=
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--paket) package="$2"; shift 2 ;;
 		--agent) agent_zip="$2"; shift 2 ;;
+		--rustdesk) rustdesk_deb="$2"; shift 2 ;;
 		--ssh-kljuc) ssh_key_file="$2"; shift 2 ;;
 		--servisna-prava) service_rights=1; shift ;;
 		--iso) iso="$2"; shift 2 ;;
@@ -60,6 +66,13 @@ if [ -n "$agent_zip" ]; then
 	done
 	[ -f "$agent_zip" ] || die "--agent: nema $agent_zip."
 	agent_zip=$(cd "$(dirname "$agent_zip")" && pwd)/$(basename "$agent_zip")
+fi
+if [ -n "$rustdesk_deb" ]; then
+	for tool in dpkg-deb dpkg; do
+		command -v "$tool" > /dev/null || die "Za --rustdesk nema alata $tool. Jednom: sudo apt-get install dpkg-dev"
+	done
+	[ -f "$rustdesk_deb" ] || die "--rustdesk: nema $rustdesk_deb."
+	rustdesk_deb=$(cd "$(dirname "$rustdesk_deb")" && pwd)/$(basename "$rustdesk_deb")
 fi
 [ -n "$package" ] && [ -f "$package" ] || die "--paket: paket kioska iz publish.sh (toppos-kiosk-*-linux-x64.tar.gz)."
 package=$(cd "$(dirname "$package")" && pwd)/$(basename "$package")
@@ -171,6 +184,24 @@ if [ -n "$agent_zip" ]; then
 	out="$out_dir/toppos-paketomat-debian$version-$label-agent$agent_version.iso"
 fi
 
+# ─── RustDesk (--rustdesk): samo izdanje sa spiska rustdesk.sha256 ──────────────────────────────────────────────────
+# GitHub izdanje nema potpis koji bi se ovde proverio, pa je dozvoljen samo tačno taj fajl (SHA256 iz izdanja, upisan u
+# git). Novo izdanje RustDesk-a = nov red u rustdesk.sha256.
+if [ -n "$rustdesk_deb" ]; then
+	say "RustDesk $(basename "$rustdesk_deb")"
+	rustdesk_sum=$(sha256sum "$rustdesk_deb" | cut -d' ' -f1)
+	grep -v '^#' "$here/rustdesk.sha256" | awk -v s="$rustdesk_sum" -v n="$(basename "$rustdesk_deb")" '$1 == s && $2 == n { f = 1 } END { exit !f }' \
+		|| die "--rustdesk: $(basename "$rustdesk_deb") (SHA256 $rustdesk_sum) nije na spisku $here/rustdesk.sha256."
+	[ "$(head -c 7 "$rustdesk_deb")" = '!<arch>' ] || die "--rustdesk: nije ispravan .deb."
+	rustdesk_package=$(dpkg-deb -f "$rustdesk_deb" Package)
+	rustdesk_version=$(dpkg-deb -f "$rustdesk_deb" Version)
+	[[ "$rustdesk_package" =~ ^rustdesk(-unattended-wayland)?$ ]] && [ "$(dpkg-deb -f "$rustdesk_deb" Architecture)" = "$arch" ] \
+		&& [[ "$rustdesk_version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] \
+		|| die "--rustdesk: .deb nije RustDesk za $arch."
+	echo "RustDesk $rustdesk_package $rustdesk_version: SHA256 sa spiska."
+	out="${out%.iso}-rustdesk$rustdesk_version.iso"
+fi
+
 # ─── Zvanični netinst ISO, proveren potpisom Debian CD ključa (i kad je dat sa --iso) ────────────────────────────────
 # Aktuelno izdanje je u debian-cd/current, ranija tačkasta izdanja u cdimage/archive/<verzija>.
 gnupg="$work/gnupg"
@@ -263,29 +294,32 @@ apt-get -qq update
 icu=$(apt-cache search --names-only '^libicu[0-9]+$' | awk '{ print $1 }' | sort -V | tail -n 1)
 [ -n "$icu" ] || die "Paket libicuNN nije nađen."
 wanted="$(printf '%s\n' "$packages_txt" | grep -v '^#' | xargs) $icu $(grep -v '^#' "$here/dodatni-paketi.txt" | xargs)"
-# Zavisnosti agenta (Depends iz .deb-a): od alternativa ulazi prva koju arhiva ima (npr. libssl3t64, ne libssl3), i to
-# u verziji koja zadovoljava ograničenje (npr. „(>= 2.36)") — inače bi ISO nastao, a instalacija na mašini pala.
-if [ -n "$agent_zip" ]; then
-	version_limit='\(([<>=]+)[[:space:]]*([^[:space:])]+)\)'
-	IFS=',' read -ra groups <<< "$(dpkg-deb -f "$agent_deb" Depends)"
+# Zavisnosti paketa van arhive (Depends iz .deb-a agenta i RustDesk-a): od alternativa ulazi prva koju arhiva ima (npr.
+# libssl3t64, ne libssl3), i to u verziji koja zadovoljava ograničenje (npr. „(>= 2.36)") — inače bi ISO nastao, a
+# instalacija na mašini pala.
+add_depends() {	# <.deb> <opis za grešku>
+	local version_limit='\(([<>=]+)[[:space:]]*([^[:space:])]+)\)' group groups alternative alternatives dep available pick
+	IFS=',' read -ra groups <<< "$(dpkg-deb -f "$1" Depends)"
 	for group in "${groups[@]}"; do
 		pick=
 		IFS='|' read -ra alternatives <<< "$group"
 		for alternative in "${alternatives[@]}"; do
-			name=$(printf '%s' "${alternative%%(*}" | xargs)
-			available=$(apt-cache show --no-all-versions "$name" 2> /dev/null | awk '/^Version:/ { print $2; exit }') || true
+			dep=$(printf '%s' "${alternative%%(*}" | xargs)
+			available=$(apt-cache show --no-all-versions "$dep" 2> /dev/null | awk '/^Version:/ { print $2; exit }') || true
 			[ -n "$available" ] || continue
 			if [[ "$alternative" =~ $version_limit ]] \
 				&& ! dpkg --compare-versions "$available" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; then
 				continue
 			fi
-			pick=$name
+			pick=$dep
 			break
 		done
-		[ -n "$pick" ] || die "Zavisnost agenta '$(printf '%s' "$group" | xargs)' nije u arhivi $codename (ili nije u traženoj verziji)."
+		[ -n "$pick" ] || die "Zavisnost $2 '$(printf '%s' "$group" | xargs)' nije u arhivi $codename (ili nije u traženoj verziji)."
 		wanted+=" $pick"
 	done
-fi
+}
+[ -z "$agent_zip" ] || add_depends "$agent_deb" agenta
+[ -z "$rustdesk_deb" ] || add_depends "$rustdesk_deb" RustDesk-a
 echo "Traženi paketi: $wanted"
 # Osnovni sistem (prioriteti required i important, koje instaler postavlja sa netinst-a) ide u repozitorijum u aktuelnim
 # verzijama: toppos-late.sh ga prvo nadogradi (dist-upgrade), pa novi paketi ne traže verziju koje nema (npr. udev uz
@@ -328,6 +362,12 @@ if [ -n "$agent_zip" ]; then
 	mkdir "$stage/toppos/agent"
 	cp "$agent_deb" "$stage/toppos/agent/paketomat-agent.deb"
 	echo "$agent_version" > "$stage/toppos/agent/verzija"
+fi
+# RustDesk: toppos-late.sh ga instalira samo ako je ovde.
+if [ -n "$rustdesk_deb" ]; then
+	mkdir "$stage/toppos/rustdesk"
+	cp "$rustdesk_deb" "$stage/toppos/rustdesk/rustdesk.deb"
+	echo "$rustdesk_package $rustdesk_version" > "$stage/toppos/rustdesk/verzija"
 fi
 # Servisni pristup: toppos-late.sh ga primenjuje samo ako je ovde.
 if [ -n "$ssh_keys" ] || [ "$service_rights" = 1 ]; then
@@ -418,3 +458,4 @@ echo "Korisnik: $user (sudo). U ISO-u je heš lozinke — ne deliti javno."
 [ -z "$ssh_keys" ] || echo "SSH: $(printf '%s\n' "$ssh_keys" | wc -l) ključ(eva) u authorized_keys korisnika $user."
 [ "$service_rights" = 0 ] || echo "Servisna prava: $user ima sudo bez lozinke i čita dnevnike (adm, systemd-journal)."
 [ -z "$agent_zip" ] || echo "Agent $agent_version: na prvom boot-u kod za upis na tty1, odobrava se u portalu (Hosts → Pending)."
+[ -z "$rustdesk_deb" ] || echo "RustDesk $rustdesk_version: instaliran, servis rustdesk nije uključen (podešava ga Agent)."

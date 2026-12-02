@@ -53,6 +53,22 @@ if [ -f "$src/agent/paketomat-agent.deb" ]; then
 	: > "/target$agent_state/prvi-boot"
 fi
 
+# RustDesk (samo ISO napravljen sa --rustdesk): paket sa zavisnostima iz lokalnog repozitorijuma. postinst paketa
+# postavlja servis samo kad je PID 1 systemd, a u instaleru nije, pa se jedinica postavlja ovde, kao u postinst-u.
+# Servis se ne uključuje: RustDesk bez podešavanja (server, ključ, lozinka) ne treba da radi; to i sesiju korisnika
+# toppos na seat0 radi Agent.
+if [ -f "$src/rustdesk/rustdesk.deb" ]; then
+	echo "RustDesk $(cat "$src/rustdesk/verzija")"
+	cp "$src/rustdesk/rustdesk.deb" "/target$setup/rustdesk.deb"
+	in-target $offline apt-get install -y --no-install-recommends "$setup/rustdesk.deb"
+	rm -f "/target$setup/rustdesk.deb"
+	unit=/usr/lib/systemd/system/rustdesk.service
+	if [ ! -f "/target$unit" ]; then
+		in-target cp /usr/share/rustdesk/files/systemd/rustdesk.service "$unit"
+		in-target sed -i "s|pkill|/usr/bin/pkill|g" "$unit"
+	fi
+fi
+
 # Servisni pristup (samo ISO napravljen sa --ssh-kljuc ili --servisna-prava): javni ključevi za SSH prijavu servisnog
 # korisnika; sudo bez lozinke i čitanje dnevnika (adm, systemd-journal). Za probu flote dok daljinski pristup nije
 # pouzdan. Posle paketa: sudo pravi /etc/sudoers.d i visudo.

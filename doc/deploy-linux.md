@@ -175,6 +175,10 @@ deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x6
   upisuje javne ključeve u `~/.ssh/authorized_keys` servisnog korisnika, a `--servisna-prava` mu daje sudo bez lozinke
   (`/etc/sudoers.d/toppos-servis`) i čitanje dnevnika (grupe `adm`, `systemd-journal`). Uklanjanje sa mašine:
   `sudo rm /etc/sudoers.d/toppos-servis` i ključ iz `authorized_keys`;
+- `--rustdesk <rustdesk-unattended-wayland-<verzija>-x86_64.deb>` (GitHub izdanje RustDesk-a; prima se samo fajl čiji je
+  SHA256 u `iso/rustdesk.sha256`): paket sa zavisnostima ide u lokalni repozitorijum i instalira se; servis `rustdesk` je
+  postavljen, ali nije uključen — podešavanje i sesiju korisnika `toppos` na seat0 radi Agent. Ime ISO-a dobija
+  `-rustdesk<verzija>`;
 - BIOS i UEFI: meni bez čekanja kreće instalaciju (tekstualni instaler).
 
 Šta instalacija uradi (`iso/preseed.cfg`, `iso/toppos-early.sh`, `iso/toppos-late.sh`):

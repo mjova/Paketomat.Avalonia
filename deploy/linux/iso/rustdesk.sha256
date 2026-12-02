@@ -1,0 +1,3 @@
+# Izdanja RustDesk-a koja napravi-iso.sh --rustdesk prima: SHA256 i ime fajla iz GitHub izdanja
+# (https://github.com/rustdesk/rustdesk/releases, polje digest u API-ju izdanja). Proveren preuzet fajl 2.12.2026.
+708f390c46c357b72255ed6a1560da644c8381c51dd9b108cbf2a3ceca733e0d  rustdesk-unattended-wayland-1.5.3-x86_64.deb
