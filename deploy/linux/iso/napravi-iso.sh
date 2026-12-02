@@ -2,7 +2,7 @@
 # ISO za instalaciju paketomata bez pitanja (doc/deploy-linux.md): zvanični Debian netinst + preseed u initrd-u + lokalni
 # repozitorijum sa svim paketima kioska (instalacija ne preuzima ništa) + paket kioska. Jedino pitanje pri instalaciji je
 # potvrda brisanja diska. Konfiguracija mašine se daje posle prvog boot-a (podesi-kiosk.sh).
-#   deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x64.tar.gz
+#   deploy/linux/iso/napravi-iso.sh --paket Installer/deb/toppos-kiosk_<verzija>_amd64.deb
 #       [--iso <debian-13.x-amd64-netinst.iso>] [--korisnik servis] [--izlaz Installer/iso]
 #       [--agent <PaketomatServiceAgent_Setup_<verzija>_linux.zip>] [--ssh-kljuc <fajl.pub>] [--servisna-prava]
 #       [--rustdesk <rustdesk-unattended-wayland-<verzija>-x86_64.deb>]
@@ -56,30 +56,26 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(uname -s)" = Linux ] || die "Pokrenuti na Linuxu (npr. WSL: wsl -- bash deploy/linux/iso/napravi-iso.sh ...)."
-for tool in xorriso cpio gzip curl gpg gpgv apt-get apt-cache dpkg-scanpackages openssl md5sum sha256sum; do
+for tool in xorriso cpio gzip curl gpg gpgv apt-get apt-cache dpkg-scanpackages dpkg-deb dpkg openssl md5sum sha256sum; do
 	command -v "$tool" > /dev/null || die "Nema alata $tool. Jednom: sudo apt-get install xorriso cpio dpkg-dev curl gpg openssl"
 done
 [ -f "$keyring" ] || die "Nema $keyring. Jednom: sudo apt-get install debian-archive-keyring"
 if [ -n "$agent_zip" ]; then
-	for tool in unzip jq dpkg-deb dpkg stat; do
+	for tool in unzip jq stat; do
 		command -v "$tool" > /dev/null || die "Za --agent nema alata $tool. Jednom: sudo apt-get install unzip jq"
 	done
 	[ -f "$agent_zip" ] || die "--agent: nema $agent_zip."
 	agent_zip=$(cd "$(dirname "$agent_zip")" && pwd)/$(basename "$agent_zip")
 fi
 if [ -n "$rustdesk_deb" ]; then
-	for tool in dpkg-deb dpkg; do
-		command -v "$tool" > /dev/null || die "Za --rustdesk nema alata $tool. Jednom: sudo apt-get install dpkg-dev"
-	done
 	[ -f "$rustdesk_deb" ] || die "--rustdesk: nema $rustdesk_deb."
 	rustdesk_deb=$(cd "$(dirname "$rustdesk_deb")" && pwd)/$(basename "$rustdesk_deb")
 fi
-[ -n "$package" ] && [ -f "$package" ] || die "--paket: paket kioska iz publish.sh (toppos-kiosk-*-linux-x64.tar.gz)."
+[ -n "$package" ] && [ -f "$package" ] || die "--paket: .deb kioska iz izdanja (TopPos.Release: Installer/deb/toppos-kiosk_<verzija>_amd64.deb)."
 package=$(cd "$(dirname "$package")" && pwd)/$(basename "$package")
-case "$(basename "$package")" in
-	toppos-kiosk-*-linux-x64.tar.gz) ;;
-	*) die "--paket: očekuje se toppos-kiosk-*-linux-x64.tar.gz (ISO je za amd64)." ;;
-esac
+[[ "$(basename "$package")" =~ ^toppos-kiosk_([A-Za-z0-9.+~-]+)_amd64\.deb$ ]] \
+	|| die "--paket: očekuje se toppos-kiosk_<verzija>_amd64.deb (ISO je za amd64)."
+label=${BASH_REMATCH[1]}
 [[ "$user" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "--korisnik: mala slova, cifre i crtica."
 case "$user" in
 	root|toppos) die "--korisnik: $user je rezervisan." ;;
@@ -102,8 +98,6 @@ if [ -n "$ssh_key_file" ]; then
 	fi
 fi
 
-label=$(basename "$package" -linux-x64.tar.gz)
-label=${label#toppos-kiosk-}
 mkdir -p "$out_dir"
 out_dir=$(cd "$out_dir" && pwd)
 out="$out_dir/toppos-paketomat-debian$version-$label.iso"
@@ -132,11 +126,13 @@ fi
 [[ "$hash" =~ ^\$6\$(rounds=[0-9]+\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$ ]] \
 	|| die "Heš lozinke nije potpun SHA-512 crypt (openssl passwd -6)."
 
-# ─── Paket kioska: spisak paketa (paketi.txt) iz istog izdanja ───────────────────────────────────────────────────────
+# ─── Paket kioska (.deb izdanja): zavisnosti (paketi.txt i ICU) su u Depends, postinst poziva install.sh --deb ────────
 say "Paket kioska $label"
-packages_txt=$(tar -xzOf "$package" --wildcards '*/paketi.txt' 2> /dev/null) \
-	|| die "U paketu nema paketi.txt (paket je stariji od ISO podrške) — napraviti nov sa deploy/linux/publish.sh."
-tar -tzf "$package" --wildcards '*/install.sh' > /dev/null || die "U paketu nema install.sh."
+[ "$(head -c 7 "$package")" = '!<arch>' ] || die "--paket: nije ispravan .deb."
+[ "$(dpkg-deb -f "$package" Package)" = toppos-kiosk ] && [ "$(dpkg-deb -f "$package" Version)" = "$label" ] \
+	&& [ "$(dpkg-deb -f "$package" Architecture)" = "$arch" ] \
+	|| die "--paket: .deb nije toppos-kiosk $label za $arch."
+dpkg-deb -I "$package" postinst 2> /dev/null | grep -q 'install.sh --deb' || die "--paket: postinst ne poziva install.sh --deb."
 
 # ─── Agent (--agent): ista provera kao na serveru (ServiceAgent, InstallerPackageVerifier) ─────────────────────────────
 # Potpisan manifest (release-info.json + release-info.sig), pa svaki fajl u ZIP-u sa spiska, iste veličine i SHA256.
@@ -291,10 +287,8 @@ EOF
 export APT_CONFIG="$apt_dir/apt.conf"
 apt-get -qq update
 
-icu=$(apt-cache search --names-only '^libicu[0-9]+$' | awk '{ print $1 }' | sort -V | tail -n 1)
-[ -n "$icu" ] || die "Paket libicuNN nije nađen."
-wanted="$(printf '%s\n' "$packages_txt" | grep -v '^#' | xargs) $icu $(grep -v '^#' "$here/dodatni-paketi.txt" | xargs)"
-# Zavisnosti paketa van arhive (Depends iz .deb-a agenta i RustDesk-a): od alternativa ulazi prva koju arhiva ima (npr.
+wanted="$(grep -v '^#' "$here/dodatni-paketi.txt" | xargs)"
+# Zavisnosti paketa van arhive (Depends iz .deb-a kioska, agenta i RustDesk-a): od alternativa ulazi prva koju arhiva ima (npr.
 # libssl3t64, ne libssl3), i to u verziji koja zadovoljava ograničenje (npr. „(>= 2.36)") — inače bi ISO nastao, a
 # instalacija na mašini pala.
 add_depends() {	# <.deb> <opis za grešku>
@@ -318,6 +312,7 @@ add_depends() {	# <.deb> <opis za grešku>
 		wanted+=" $pick"
 	done
 }
+add_depends "$package" kioska
 [ -z "$agent_zip" ] || add_depends "$agent_deb" agenta
 [ -z "$rustdesk_deb" ] || add_depends "$rustdesk_deb" RustDesk-a
 echo "Traženi paketi: $wanted"
@@ -356,7 +351,8 @@ if printf '%s\n' "$system_names" | grep -qx "$user"; then
 fi
 unset APT_CONFIG
 
-cp "$package" "$stage/toppos/"
+cp "$package" "$stage/toppos/toppos-kiosk.deb"
+echo "$label" > "$stage/toppos/verzija-kioska"
 # Agent: toppos-late.sh ga instalira samo ako je ovde.
 if [ -n "$agent_zip" ]; then
 	mkdir "$stage/toppos/agent"

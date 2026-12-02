@@ -1,6 +1,6 @@
 #!/bin/sh
 # preseed/late_command (preseed.cfg; okruženje instalera, busybox sh): posle osnovnog sistema instalira pakete kioska iz
-# lokalnog repozitorijuma sa ISO-a (bez mreže) i sam kiosk (install.sh, bez konfiguracije mašine i bez boot-a u kiosk —
+# lokalnog repozitorijuma sa ISO-a (bez mreže) i sam kiosk (.deb izdanja, bez konfiguracije mašine i bez boot-a u kiosk —
 # to radi podesi-kiosk.sh posle prvog boot-a). Na kraju izvori za ažuriranja preko mreže. Sadržaj /cdrom/toppos pravi
 # napravi-iso.sh. Ispis ide u /var/log/toppos-instalacija.log na instaliranom sistemu.
 set -e
@@ -33,10 +33,15 @@ in-target $offline apt-get -y dist-upgrade
 # shellcheck disable=SC2046
 in-target $offline apt-get install -y --no-install-recommends $(cat "$src/dodatni-paketi.txt")
 
-# Kiosk: install.sh iz paketa (apt-get update/install idu u isti lokalni repozitorijum).
-cp "$src"/toppos-kiosk-*.tar.gz "/target$setup/"
-in-target sh -c "cd $setup && tar -xzf toppos-kiosk-*.tar.gz && rm toppos-kiosk-*.tar.gz"
-in-target sh -c "cd $setup/toppos-kiosk-* && $offline ./install.sh"
+# Kiosk: .deb izdanja, kao nadogradnja kroz portal (dpkg zna paket i verziju od prve instalacije). Zavisnosti rešava apt
+# iz lokalnog repozitorijuma, a postinst instalira izdanje (install.sh --deb). postinst neuspeh install.sh-a samo
+# ispiše, pa se ishod proverava ovde: current mora da pokazuje na izdanje iz paketa.
+echo "Kiosk $(cat "$src/verzija-kioska")"
+cp "$src/toppos-kiosk.deb" "/target$setup/toppos-kiosk.deb"
+in-target $offline apt-get install -y --no-install-recommends "$setup/toppos-kiosk.deb"
+rm -f "/target$setup/toppos-kiosk.deb"
+[ "$(cat /target/opt/toppos-kiosk/current/paketomat.ver 2> /dev/null)" = "$(cat "$src/verzija-kioska")" ] \
+	|| { echo "Kiosk nije instaliran: /opt/toppos-kiosk/current nije izdanje $(cat "$src/verzija-kioska")."; exit 1; }
 
 # Agent (samo ISO napravljen sa --agent): isti koraci kao prva instalacija iz portala, bez mreže. Kopija paketa u
 # update/installed.deb je obavezna (agent bez nje odbija samonadogradnju). postinst u chroot-u samo uključuje servis;

@@ -159,18 +159,21 @@ otvoreno gase računar bez izmene diskova. Servisni korisnik ne sme biti rezervi
 `napravi-iso.sh`). Na kraju se računar ugasi;
 pre sledećeg uključivanja izvaditi USB, inače kreće nova instalacija.
 
-Pravljenje (Linux ili WSL, običan korisnik; jednom `sudo apt-get install xorriso cpio debian-archive-keyring`):
+Pravljenje (Linux ili WSL, običan korisnik; jednom `sudo apt-get install xorriso cpio dpkg-dev debian-archive-keyring`),
+iz `.deb` paketa izdanja (`TopPos.Release`, `Installer/deb/`):
 ```
-deploy/linux/publish.sh
-deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x64.tar.gz [--korisnik servis]
+deploy/linux/iso/napravi-iso.sh --paket Installer/deb/toppos-kiosk_<verzija>_amd64.deb [--korisnik servis]
 ```
+- kiosk se sa ISO-a instalira kao paket (`apt-get install` iz lokalnog repozitorijuma, `postinst` → `install.sh --deb`),
+  isto kao nadogradnja kroz portal: dpkg od prve instalacije zna paket i verziju. Ishod se proverava (`current` mora biti
+  izdanje iz paketa), inače instalacija staje sa greškom;
 - netinst se preuzima sa cdimage.debian.org i proverava (SHA256SUMS sa potpisom Debian CD ključa, otisak u skripti); isto
   važi za ISO dat sa `--iso` (ranija tačkasta izdanja iz `cdimage/archive`);
-- paketi iz `paketi.txt`, `libicuNN` i `iso/dodatni-paketi.txt` (`openssh-server`, `sudo`, `ifupdown`, `dhcpcd-base`,
+- zavisnosti iz `Depends` paketa kioska (`paketi.txt` i ICU) i `iso/dodatni-paketi.txt` (`openssh-server`, `sudo`, `ifupdown`, `dhcpcd-base`,
   `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta) se
   sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na ISO-u;
 - lozinka servisnog korisnika se kuca pri pravljenju; u ISO ide samo heš. ISO zato nije za javno deljenje. Ishod je
-  `Installer/iso/toppos-paketomat-debian13-<oznaka>.iso` (van git-a) sa `.sha256`;
+  `Installer/iso/toppos-paketomat-debian13-<verzija>.iso` (van git-a) sa `.sha256`;
 - servisni pristup za probu flote (dok daljinski pristup nije pouzdan; bez opcija ga nema): `--ssh-kljuc <fajl.pub>`
   upisuje javne ključeve u `~/.ssh/authorized_keys` servisnog korisnika, a `--servisna-prava` mu daje sudo bez lozinke
   (`/etc/sudoers.d/toppos-servis`) i čitanje dnevnika (grupe `adm`, `systemd-journal`). Uklanjanje sa mašine:
@@ -190,7 +193,7 @@ deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x6
 | Disk | ceo izabrani disk, bez LVM-a (`atomic`), GRUB na isti; nude se samo unutrašnji diskovi (SATA, NVMe, eMMC; ne USB, prenosivi, instalacioni medij, eMMC boot oblasti, samo za čitanje) |
 | Korisnici | root zaključan; servisni korisnik (podrazumevano `servis`) sa `sudo`; uz `--ssh-kljuc` / `--servisna-prava` i SSH ključ, sudo bez lozinke i grupe `adm`, `systemd-journal` |
 | Paketi | osnovni sistem sa ISO-a, nadograđen iz lokalnog repozitorijuma (u njemu su i osnovni paketi u aktuelnim verzijama), bez desktopa; paketi kioska i SSH |
-| Kiosk | `install.sh` bez konfiguracije i bez boot-a u kiosk; ime računara `paketomat` |
+| Kiosk | paket `toppos-kiosk` (`postinst` → `install.sh --deb`) bez konfiguracije i bez boot-a u kiosk; ime računara `paketomat` |
 | Izvori za ažuriranja | `deb.debian.org` i `security.debian.org`, uključuju se pri prvom boot-u (`toppos-apt-izvori.service`) |
 | Log | `/var/log/toppos-instalacija.log` |
 
