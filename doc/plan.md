@@ -240,6 +240,12 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps
       animacija; proba `tools/proba-install.sh` (i deinstalacija) na VM-u bez Agenta
+- [ ] RustDesk slika na pravom računaru: na VMware-u sa GPU iscrtavanjem cage-a RustDesk-ovo DRM hvatanje ne radi („waiting
+      for image“, `.74` 2.12.2026), pa `kiosk-session.sh` za `vmwgfx` crta softverski. Na pravom računaru (posle
+      podešavanja RustDesk-a iz portala, sa sesijom `toppos`) proveriti sliku; ako je nema, odluka: softverski svuda ili
+      podešavanje u config-u. Meriti zajedno sa CPU-om. Na VM-u i sa `pixman`-om slika povremeno treperi (RustDesk
+      `encode fail: no valid frame` na ~1,5 s), prihvaćeno kao ograničenje VM-a bez 3D (bez guest tools-a). Na `.74` posle izdanja 4.0.4 ukloniti privremeni drop-in
+      `toppos-kiosk.service.d/50-pixman-vmware.conf` (postavio ServiceAgent)
 - [x] ISO iz `.deb` izdanja (`95cb702`, `0cee575`): kiosk sa ISO-a kao paket (apt iz lokalnog repozitorijuma, `postinst` →
       `install.sh --deb`), dpkg od prve instalacije zna verziju; uz to `--agent`, `--ssh-kljuc`/`--servisna-prava`,
       `--rustdesk` (servis postavljen, ne uključen — podešava Agent) i `systemd-timesyncd` (`d28efb8`). Proba na VM-u

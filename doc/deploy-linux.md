@@ -315,6 +315,14 @@ prikaz dok kiosk još radi. Pri gašenju sistema servis staje pre seatd-a (`Afte
 
 Kad kiosk padne, cage izlazi i servis se ponovo pokreće posle 2 s (`Restart=always`).
 
+**Iscrtavanje (`WLR_RENDERER`).** `kiosk-session.sh` bira kako cage crta, osim kad je `WLR_RENDERER` zadat spolja
+(drop-in servisa):
+- VMware (drajver kartice `vmwgfx`): odmah softverski (`pixman`). Sa GPU iscrtavanjem RustDesk-ovo DRM hvatanje ne čita
+  sliku (klijent stoji na „waiting for image“, proba na VM-u 2.12.2026), a pristup kartici `toppos` dobija kroz logind
+  sesiju koju za RustDesk postavlja Agent.
+- Ostalo: GPU; ako cage izađe sa greškom u prvih 5 s (npr. VMware bez 3D: „Unable to create the wlroots renderer“),
+  pokreće se još jednom sa `pixman`.
+
 **Gašenje na zahtev Agenta** (`ShutdownApplication`): kiosk proverava zauzetost i zabranjuje nove sesije u jednom koraku,
 uredno se gasi i izlazi sa kodom **75**. Prihvata ga i pre prvog početnog ekrana (Idle), jer kiosk sa paketomatom koji
 od pokretanja nije operativan (npr. kontroler vrata nedostupan) tu ostaje dok paketomat ne proradi; ugovor iz v2 tada

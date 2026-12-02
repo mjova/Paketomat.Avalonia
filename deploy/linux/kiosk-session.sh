@@ -38,6 +38,17 @@ wait_cage() {
 	done
 }
 
+# VMware (vmwgfx): cage sa GPU iscrtavanjem pravi slike koje RustDesk-ovo DRM hvatanje ne čita (klijent stoji na „waiting for
+# image“), pa se odmah crta softverski. Na pravom hardveru ostaje GPU; vrednost zadata spolja (drop-in) ima prednost.
+if [ -z "${WLR_RENDERER:-}" ]; then
+	for driver in /sys/class/drm/card[0-9]*/device/driver; do
+		if [ "$(basename "$(readlink -f "$driver")")" = vmwgfx ]; then
+			export WLR_RENDERER=pixman
+			break
+		fi
+	done
+fi
+
 stopping=
 trap stop TERM INT
 start_cage
