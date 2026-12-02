@@ -40,7 +40,8 @@ zadržava oznaku `dev-<vreme>-<commit>[-dirty]` i ne ide na portal.
 Oblik „potpisan manifest“ ServiceAgent-a (njegov doc „Verifikacija instalacionih paketa“, generator
 `installer/generate-release-info.ps1`): ravan ZIP sa instalerom, `release-info.json` (UTF-8 bez BOM-a: `product`
 `Paketomat`, `version`, `createdAt`, `gitCommit`, `gitBranch`, `changes`, `installer` sa SHA256 i starim potpisom
-instalera, `platform` `windows`/`linux`, `files`, `install.type` `exe`/`deb`) i `release-info.sig` (binarni RSA-SHA256
+instalera, `platform` `windows`/`linux`, za Linux `arch` (`Architecture` iz samog `.deb`-a, `amd64`/`arm64`), `files`,
+`install.type` `exe`/`deb`) i `release-info.sig` (binarni RSA-SHA256
 nad `"Paketomat package manifest v1\n"` + tačni bajtovi manifesta). Svaki ZIP skripta na kraju proverava javnim
 ključem `deploy/paketomat-signing.pub` po pravilima servera i agenta (`TopPos.Release verify`).
 

@@ -211,7 +211,8 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [x] Samostalan `linux-x64` build, `.deb` (omotač izdanja, `postinst` → `install.sh --deb`) i tarball, systemd servis,
       korisnik programa; izdanje za Windows i Linux jednom skriptom na Windows-u (`deploy/build-release.ps1`, `doc/release.md`)
 - [x] Potpis i manifest izdanja sa oznakom OS-a (`platform`, `install.type`; potpisan manifest kao ServiceAgent) —
-      dogovor sa Agentom 29.11.2026 (4c: server prima linux paketomat, `apt-get install --reinstall ./…deb`); `arch` još ne
+      dogovor sa Agentom 29.11.2026 (4c: server prima linux paketomat, `apt-get install --reinstall ./…deb`); `arch` za Linux
+      (`Architecture` iz `.deb`-a) od 2.12.2026
 - [x] Prva nadogradnja kroz portal i Agenta (4c, agent 1.4.20) na Kiosk4-Linux 29.11.2026: paket `4.0.0-proba` (pravi
       ključ), snimak, `ShutdownApplication` (izlaz 0,4 s), `apt-get install --reinstall`, novi PID potvrđen kanalom, kiosk
       do Ready; čišćenje je sačuvalo izdanje iz snimka Agenta
@@ -238,7 +239,7 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps
-      animacija; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na VM-u bez Agenta
+      animacija; proba `tools/proba-install.sh` (i deinstalacija) na VM-u bez Agenta
 - [x] ISO iz `.deb` izdanja (`95cb702`, `0cee575`): kiosk sa ISO-a kao paket (apt iz lokalnog repozitorijuma, `postinst` →
       `install.sh --deb`), dpkg od prve instalacije zna verziju; uz to `--agent`, `--ssh-kljuc`/`--servisna-prava`,
       `--rustdesk` (servis postavljen, ne uključen — podešava Agent) i `systemd-timesyncd` (`d28efb8`). Proba na VM-u

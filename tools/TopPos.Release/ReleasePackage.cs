@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using TopPos.Release.Deb;
 
 namespace TopPos.Release
 {
@@ -39,6 +40,31 @@ namespace TopPos.Release
 
 		/// <summary>Jedini tip instalacije po platformi: Linux agent traži tačno <c>deb</c>, Windows paket je InnoSetup exe.</summary>
 		public static string InstallTypeFor(string platform) => platform == "linux" ? "deb" : "exe";
+
+		/// <summary>Arhitekture Linux paketa, Debian nazivima (kao <c>Architecture</c> u <c>.deb</c>-u i u Linux agentu).</summary>
+		public static readonly string[] LinuxArchitectures = ["amd64", "arm64"];
+
+		/// <summary>
+		/// <c>arch</c> manifesta: za Linux polje <c>Architecture</c> iz samog <c>.deb</c>-a (agent ga pre instalacije poredi sa
+		/// mašinom), za Windows nema polja (InnoSetup paket je samo x64).
+		/// </summary>
+		public static string? ArchitectureOf(string platform, string installerPath)
+		{
+			if (platform != "linux") {
+				return null;
+			}
+			string architecture;
+			try {
+				architecture = DebControlReader.ReadField(installerPath, "Architecture");
+			}
+			catch (InvalidDataException exception) {
+				throw new InvalidOperationException($"Linux instaler nije ispravan .deb: {exception.Message}", exception);
+			}
+			if (!LinuxArchitectures.Contains(architecture, StringComparer.Ordinal)) {
+				throw new InvalidOperationException($"Nepoznata arhitektura paketa: '{architecture}' (dozvoljeno: {string.Join(", ", LinuxArchitectures)}).");
+			}
+			return architecture;
+		}
 
 		/// <summary>Manifest: tačni bajtovi koji se potpisuju i pakuju (UTF-8 bez BOM-a).</summary>
 		public static byte[] Manifest(ReleasePackageSpec spec, RSA key)
@@ -80,6 +106,9 @@ namespace TopPos.Release
 				["files"] = new JsonArray(new JsonObject { ["fileName"] = fileName, ["size"] = size, ["hash"] = hash }),
 				["install"] = new JsonObject { ["type"] = spec.InstallType },
 			};
+			if (ArchitectureOf(spec.Platform, spec.InstallerPath) is { } architecture) {
+				manifest.Insert(manifest.IndexOf("platform") + 1, "arch", architecture);
+			}
 			string json = manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 			byte[] bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
 			if (bytes.Length > ReleasePackageVerifier.MaxManifestBytes) {

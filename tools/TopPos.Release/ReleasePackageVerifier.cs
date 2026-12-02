@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using TopPos.Release.Deb;
 
 namespace TopPos.Release
 {
@@ -100,7 +101,29 @@ namespace TopPos.Release
 			if (expectedPlatform == "linux" && !deb) {
 				errors.Add("Linux instaler nije .deb (ar).");
 			}
+
+			// arch: Linux paket ga nosi i mora da se slaže sa Architecture iz samog .deb-a; Windows paket ga nema.
+			string? arch = root.TryGetProperty("arch", out var archElement) ? archElement.GetString() : null;
+			if (expectedPlatform == "windows" && arch is not null) {
+				errors.Add("Windows paket ne nosi arch.");
+			}
+			if (expectedPlatform == "linux" && deb) {
+				string? debArchitecture = DebArchitecture(installerBytes);
+				if (arch is null || !ReleasePackage.LinuxArchitectures.Contains(arch, StringComparer.Ordinal) || arch != debArchitecture) {
+					errors.Add($"arch '{arch}' nije Architecture iz .deb-a ('{debArchitecture}').");
+				}
+			}
 			return errors;
+		}
+
+		private static string? DebArchitecture(byte[] deb)
+		{
+			try {
+				return DebControlReader.ReadField(new MemoryStream(deb, writable: false), "Architecture");
+			}
+			catch (InvalidDataException) {
+				return null;
+			}
 		}
 
 		private static byte[] Read(ZipArchiveEntry entry)

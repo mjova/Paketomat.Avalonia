@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using TopPos.Release.Deb;
 using Xunit;
 
 namespace TopPos.Release.Tests
@@ -25,7 +26,16 @@ namespace TopPos.Release.Tests
 			return path;
 		}
 
-		private string Deb() => Installer("toppos-kiosk_4.0.3_amd64.deb", [.. "!<arch>\n"u8, .. "sadržaj"u8]);
+		/// <summary>Pravi mali .deb (isti gradilac kao izdanje), da manifest može da pročita Architecture.</summary>
+		private string Deb(string architecture = "amd64")
+		{
+			var control = new DebControl { Package = "toppos-kiosk", Version = "4.0.3", Architecture = architecture, Maintainer = "TopPos", Synopsis = "Kiosk" };
+			using var output = new MemoryStream();
+			DebPackageBuilder.Write(output, new DebPackageSpec(control,
+				[new DebFile("opt/toppos-kiosk/paketomat.ver", DebContent.FromBytes("4.0.3\n"u8.ToArray()), DebModes.Regular)], [],
+				new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero)));
+			return Installer(DebPackageBuilder.FileNameFor(control), output.ToArray());
+		}
 
 		private string Exe() => Installer("Paketomat_Setup_4.0.3.exe", [.. "MZ"u8, .. new byte[100]]);
 
@@ -67,6 +77,7 @@ namespace TopPos.Release.Tests
 			Assert.Equal("Paketomat", root.GetProperty("product").GetString());
 			Assert.Equal("4.0.3", root.GetProperty("version").GetString());
 			Assert.Equal("linux", root.GetProperty("platform").GetString());
+			Assert.Equal("amd64", root.GetProperty("arch").GetString());
 			Assert.Equal("deb", root.GetProperty("install").GetProperty("type").GetString());
 			Assert.Equal("2026-11-29T12:00:00Z", root.GetProperty("createdAt").GetString());
 			Assert.Equal("RSA-SHA256", root.GetProperty("installer").GetProperty("signatureAlgorithm").GetString());
@@ -74,6 +85,21 @@ namespace TopPos.Release.Tests
 			var file = Assert.Single(root.GetProperty("files").EnumerateArray());
 			Assert.Equal("toppos-kiosk_4.0.3_amd64.deb", file.GetProperty("fileName").GetString());
 		}
+
+		[Fact]
+		public void Arch_comes_from_the_deb_and_windows_package_has_none()
+		{
+			using (var zip = ZipFile.OpenRead(Create(Deb("arm64"), "linux"))) {
+				Assert.Equal("arm64", JsonDocument.Parse(Read(zip, "release-info.json")).RootElement.GetProperty("arch").GetString());
+			}
+			using (var zip = ZipFile.OpenRead(Create(Exe(), "windows"))) {
+				Assert.False(JsonDocument.Parse(Read(zip, "release-info.json")).RootElement.TryGetProperty("arch", out _));
+			}
+		}
+
+		[Fact]
+		public void Unknown_deb_architecture_is_refused()
+			=> Assert.Throws<InvalidOperationException>(() => Create(Deb("i386"), "linux"));
 
 		[Fact]
 		public void Manifest_signature_covers_prefix_and_exact_manifest_bytes()
@@ -95,7 +121,7 @@ namespace TopPos.Release.Tests
 				archive.GetEntry("toppos-kiosk_4.0.3_amd64.deb")!.Delete();
 				var entry = archive.CreateEntry("toppos-kiosk_4.0.3_amd64.deb");
 				using var stream = entry.Open();
-				stream.Write("!<arch>\nizmenjeno"u8);
+				stream.Write("!<arch>\nizmenjeno"u8);	// i bez control.tar.gz: arch se ne može potvrditi
 			}
 
 			Assert.NotEmpty(ReleasePackageVerifier.Verify(zip, _key, "linux"));
@@ -112,7 +138,8 @@ namespace TopPos.Release.Tests
 		public void Platform_mismatch_and_wrong_installer_type_fail()
 		{
 			Assert.NotEmpty(ReleasePackageVerifier.Verify(Create(Deb(), "linux"), _key, "windows"));
-			Assert.Contains("Linux instaler nije .deb (ar).", ReleasePackageVerifier.Verify(Create(Exe(), "linux"), _key, "linux"));
+			Assert.NotEmpty(ReleasePackageVerifier.Verify(Create(Exe(), "windows"), _key, "linux"));
+			Assert.Throws<InvalidOperationException>(() => Create(Exe(), "linux"));
 		}
 
 		[Fact]
@@ -124,10 +151,15 @@ namespace TopPos.Release.Tests
 			Assert.Throws<InvalidOperationException>(() => ReleasePackage.Create(spec, _key, zip));
 		}
 
-		/// <summary>Potpisan, ali nedosledan manifest (Agent ga odbija): pogrešan install.type, installer.hash različit od fajla.</summary>
+		/// <summary>
+		/// Potpisan, ali nedosledan manifest (Agent ga odbija): pogrešan install.type, installer.hash različit od fajla; arch
+		/// različit od .deb-a ili bez njega (provera izdanja).
+		/// </summary>
 		[Theory]
 		[InlineData("install.type")]
 		[InlineData("installer.hash")]
+		[InlineData("arch")]
+		[InlineData("bez arch")]
 		public void Signed_but_inconsistent_manifest_fails(string field)
 		{
 			string zip = Create(Deb(), "linux");
@@ -135,6 +167,12 @@ namespace TopPos.Release.Tests
 				var manifest = System.Text.Json.Nodes.JsonNode.Parse(Read(archive, "release-info.json"))!;
 				if (field == "install.type") {
 					manifest["install"]!["type"] = "exe";
+				}
+				else if (field == "arch") {
+					manifest["arch"] = "arm64";
+				}
+				else if (field == "bez arch") {
+					manifest.AsObject().Remove("arch");
 				}
 				else {
 					manifest["installer"]!["hash"] = new string('0', 64);
@@ -144,7 +182,9 @@ namespace TopPos.Release.Tests
 				Replace(archive, "release-info.sig", ReleasePackage.SignManifest(bytes, _key));
 			}
 
-			Assert.NotEmpty(ReleasePackageVerifier.Verify(zip, _key, "linux"));
+			var errors = ReleasePackageVerifier.Verify(zip, _key, "linux");
+			Assert.Single(errors);
+			Assert.Contains(field.EndsWith("arch", StringComparison.Ordinal) ? "arch " : field, errors[0], StringComparison.Ordinal);
 		}
 
 		[Fact]
