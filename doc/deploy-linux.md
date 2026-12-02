@@ -170,7 +170,7 @@ deploy/linux/iso/napravi-iso.sh --paket Installer/deb/toppos-kiosk_<verzija>_amd
 - netinst se preuzima sa cdimage.debian.org i proverava (SHA256SUMS sa potpisom Debian CD ključa, otisak u skripti); isto
   važi za ISO dat sa `--iso` (ranija tačkasta izdanja iz `cdimage/archive`);
 - zavisnosti iz `Depends` paketa kioska (`paketi.txt` i ICU) i `iso/dodatni-paketi.txt` (`openssh-server`, `sudo`, `ifupdown`, `dhcpcd-base`,
-  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta) se
+  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta, `systemd-timesyncd` za tačan sat) se
   sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na ISO-u;
 - lozinka servisnog korisnika se kuca pri pravljenju; u ISO ide samo heš. ISO zato nije za javno deljenje. Ishod je
   `Installer/iso/toppos-paketomat-debian13-<verzija>.iso` (van git-a) sa `.sha256`;
