@@ -238,8 +238,12 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps
-      animacija; ISO prelazi na `.deb`; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na
-      VM-u bez Agenta
+      animacija; `arch` u manifestu; proba `tools/proba-install.sh` (i deinstalacija) na VM-u bez Agenta
+- [x] ISO iz `.deb` izdanja (`95cb702`, `0cee575`): kiosk sa ISO-a kao paket (apt iz lokalnog repozitorijuma, `postinst` →
+      `install.sh --deb`), dpkg od prve instalacije zna verziju; uz to `--agent`, `--ssh-kljuc`/`--servisna-prava`,
+      `--rustdesk` (servis postavljen, ne uključen — podešava Agent) i `systemd-timesyncd` (`d28efb8`). Proba na VM-u
+      192.168.0.74 2.12.2026: 4.0.3 + agent 1.4.27 + RustDesk 1.5.3, instalacija i podešavanje kroz portal prošli. Rezerva
+      `WLR_RENDERER=pixman` (`fedd363`) na tom VM-u nije bila potrebna (proverena lažnim cage-om)
 - [x] Deinstalacija (dogovor sa Agentom 29.11.2026): `/opt/toppos-kiosk/uninstall.sh`, konfiguracija i stanje ostaju,
       zavisnosti `apt-mark manual` (`doc/deploy-linux.md`); E2E kroz portal i Agenta 1.4.21 na Kiosk4 30.11.2026 prošao
       (`uninstall.sh` OK, izlaz kiosk-a 0,2 s)
