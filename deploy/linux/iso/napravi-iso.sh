@@ -4,10 +4,13 @@
 # potvrda brisanja diska. Konfiguracija mašine se daje posle prvog boot-a (podesi-kiosk.sh).
 #   deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x64.tar.gz
 #       [--iso <debian-13.x-amd64-netinst.iso>] [--korisnik servis] [--izlaz Installer/iso]
-#       [--agent <PaketomatServiceAgent_Setup_<verzija>_linux.zip>]
+#       [--agent <PaketomatServiceAgent_Setup_<verzija>_linux.zip>] [--ssh-kljuc <fajl.pub>] [--servisna-prava]
 # --agent: potpisan paket ServiceAgent-a (isti ZIP koji ide na portal; potpis se proverava ključem agent-signing.pub kao
 # na serveru). Agent se instalira uz kiosk i na prvom boot-u pokazuje kod za upis u flotu na tty1 (ODL-067 u
 # ServiceAgent-u). Za --agent jednom i: sudo apt-get install unzip jq. Bez --agent ISO je kao ranije.
+# --ssh-kljuc: javni SSH ključ(evi), jedan po redu, u authorized_keys servisnog korisnika (prijava preko SSH-a bez
+# lozinke). --servisna-prava: servisni korisnik dobija sudo bez lozinke (/etc/sudoers.d/toppos-servis) i čita dnevnike
+# (grupe adm i systemd-journal). Obe su za probu flote dok daljinski pristup nije pouzdan; bez njih ISO je kao ranije.
 # Radi na Linuxu (Debian/Ubuntu, i WSL) kao običan korisnik. Jednom: sudo apt-get install xorriso cpio debian-archive-keyring
 # Lozinka servisnog korisnika se kuca pri pravljenju (ili TOPPOS_ISO_LOZINKA_HES = heš iz `openssl passwd -6`); u ISO ide
 # samo heš. ISO zato nije za javno deljenje i ostaje van git-a (Installer/).
@@ -31,10 +34,14 @@ iso=
 user=servis
 out_dir="$root/Installer/iso"
 agent_zip=
+ssh_key_file=
+service_rights=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--paket) package="$2"; shift 2 ;;
 		--agent) agent_zip="$2"; shift 2 ;;
+		--ssh-kljuc) ssh_key_file="$2"; shift 2 ;;
+		--servisna-prava) service_rights=1; shift ;;
 		--iso) iso="$2"; shift 2 ;;
 		--korisnik) user="$2"; shift 2 ;;
 		--izlaz) out_dir="$2"; shift 2 ;;
@@ -64,6 +71,23 @@ esac
 case "$user" in
 	root|toppos) die "--korisnik: $user je rezervisan." ;;
 esac
+
+# ─── SSH ključ servisnog korisnika (--ssh-kljuc) ─────────────────────────────────────────────────────────────────────
+# Samo javni ključevi, bez opcija authorized_keys (from=, command=...): red po red tip, ključ u base64 i komentar.
+ssh_keys=
+if [ -n "$ssh_key_file" ]; then
+	[ -f "$ssh_key_file" ] || die "--ssh-kljuc: nema $ssh_key_file."
+	! grep -q 'PRIVATE KEY' "$ssh_key_file" || die "--ssh-kljuc: $ssh_key_file je privatni ključ; treba javni (.pub)."
+	ssh_keys=$(tr -d '\r' < "$ssh_key_file" | grep -v -e '^[[:space:]]*$' -e '^#' || true)
+	[ -n "$ssh_keys" ] || die "--ssh-kljuc: u $ssh_key_file nema ključa."
+	key_re='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,2}( [^[:cntrl:]]*)?$'
+	while IFS= read -r key; do
+		[[ "$key" =~ $key_re ]] || die "--ssh-kljuc: red nije javni SSH ključ: ${key:0:40}..."
+	done <<< "$ssh_keys"
+	if command -v ssh-keygen > /dev/null; then
+		printf '%s\n' "$ssh_keys" | ssh-keygen -l -f - > /dev/null 2>&1 || die "--ssh-kljuc: ssh-keygen ne prihvata ključ iz $ssh_key_file."
+	fi
+fi
 
 label=$(basename "$package" -linux-x64.tar.gz)
 label=${label#toppos-kiosk-}
@@ -305,6 +329,13 @@ if [ -n "$agent_zip" ]; then
 	cp "$agent_deb" "$stage/toppos/agent/paketomat-agent.deb"
 	echo "$agent_version" > "$stage/toppos/agent/verzija"
 fi
+# Servisni pristup: toppos-late.sh ga primenjuje samo ako je ovde.
+if [ -n "$ssh_keys" ] || [ "$service_rights" = 1 ]; then
+	mkdir "$stage/toppos/servisni-pristup"
+	echo "$user" > "$stage/toppos/servisni-pristup/korisnik"
+	[ -z "$ssh_keys" ] || printf '%s\n' "$ssh_keys" > "$stage/toppos/servisni-pristup/authorized_keys"
+	[ "$service_rights" = 0 ] || : > "$stage/toppos/servisni-pristup/servisna-prava"
+fi
 grep -v '^#' "$here/dodatni-paketi.txt" > "$stage/toppos/dodatni-paketi.txt"
 echo "$codename" > "$stage/toppos/izdanje"
 # ID izrade, isti u initrd-u i na ISO-u: toppos-early.sh proverava da je montiran baš ovaj ISO.
@@ -384,4 +415,6 @@ mv "$out.part" "$out"
 say "Gotovo: $out ($(du -h "$out" | cut -f1))"
 [ "$bios" -eq 1 ] || echo "UPOZORENJE: ISO nema isolinux — boot samo preko UEFI-ja."
 echo "Korisnik: $user (sudo). U ISO-u je heš lozinke — ne deliti javno."
+[ -z "$ssh_keys" ] || echo "SSH: $(printf '%s\n' "$ssh_keys" | wc -l) ključ(eva) u authorized_keys korisnika $user."
+[ "$service_rights" = 0 ] || echo "Servisna prava: $user ima sudo bez lozinke i čita dnevnike (adm, systemd-journal)."
 [ -z "$agent_zip" ] || echo "Agent $agent_version: na prvom boot-u kod za upis na tty1, odobrava se u portalu (Hosts → Pending)."

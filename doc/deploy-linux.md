@@ -171,6 +171,10 @@ deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x6
   sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na ISO-u;
 - lozinka servisnog korisnika se kuca pri pravljenju; u ISO ide samo heš. ISO zato nije za javno deljenje. Ishod je
   `Installer/iso/toppos-paketomat-debian13-<oznaka>.iso` (van git-a) sa `.sha256`;
+- servisni pristup za probu flote (dok daljinski pristup nije pouzdan; bez opcija ga nema): `--ssh-kljuc <fajl.pub>`
+  upisuje javne ključeve u `~/.ssh/authorized_keys` servisnog korisnika, a `--servisna-prava` mu daje sudo bez lozinke
+  (`/etc/sudoers.d/toppos-servis`) i čitanje dnevnika (grupe `adm`, `systemd-journal`). Uklanjanje sa mašine:
+  `sudo rm /etc/sudoers.d/toppos-servis` i ključ iz `authorized_keys`;
 - BIOS i UEFI: meni bez čekanja kreće instalaciju (tekstualni instaler).
 
 Šta instalacija uradi (`iso/preseed.cfg`, `iso/toppos-early.sh`, `iso/toppos-late.sh`):
@@ -180,7 +184,7 @@ deploy/linux/iso/napravi-iso.sh --paket artifacts/toppos-kiosk-<oznaka>-linux-x6
 | Jezik, tastatura, vreme | `en_US.UTF-8` (+ `sr_RS.UTF-8`), `us`, Europe/Belgrade, NTP |
 | Mreža | isključena tokom instalacije (ni tuđ preseed preko DHCP-a); na instaliranom sistemu žičani interfejsi dobijaju DHCP čim se kabl priključi |
 | Disk | ceo izabrani disk, bez LVM-a (`atomic`), GRUB na isti; nude se samo unutrašnji diskovi (SATA, NVMe, eMMC; ne USB, prenosivi, instalacioni medij, eMMC boot oblasti, samo za čitanje) |
-| Korisnici | root zaključan; servisni korisnik (podrazumevano `servis`) sa `sudo` |
+| Korisnici | root zaključan; servisni korisnik (podrazumevano `servis`) sa `sudo`; uz `--ssh-kljuc` / `--servisna-prava` i SSH ključ, sudo bez lozinke i grupe `adm`, `systemd-journal` |
 | Paketi | osnovni sistem sa ISO-a, nadograđen iz lokalnog repozitorijuma (u njemu su i osnovni paketi u aktuelnim verzijama), bez desktopa; paketi kioska i SSH |
 | Kiosk | `install.sh` bez konfiguracije i bez boot-a u kiosk; ime računara `paketomat` |
 | Izvori za ažuriranja | `deb.debian.org` i `security.debian.org`, uključuju se pri prvom boot-u (`toppos-apt-izvori.service`) |

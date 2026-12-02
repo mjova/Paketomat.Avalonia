@@ -53,6 +53,37 @@ if [ -f "$src/agent/paketomat-agent.deb" ]; then
 	: > "/target$agent_state/prvi-boot"
 fi
 
+# Servisni pristup (samo ISO napravljen sa --ssh-kljuc ili --servisna-prava): javni ključevi za SSH prijavu servisnog
+# korisnika; sudo bez lozinke i čitanje dnevnika (adm, systemd-journal). Za probu flote dok daljinski pristup nije
+# pouzdan. Posle paketa: sudo pravi /etc/sudoers.d i visudo.
+access=$src/servisni-pristup
+if [ -d "$access" ]; then
+	service_user=$(cat "$access/korisnik")
+	home=$(chroot /target getent passwd "$service_user" | cut -d: -f6)
+	[ -n "$home" ] && [ -d "/target$home" ] || { echo "Servisni korisnik $service_user ili njegov home ne postoji."; exit 1; }
+	if [ -f "$access/authorized_keys" ]; then
+		mkdir -p "/target$home/.ssh"
+		cat "$access/authorized_keys" >> "/target$home/.ssh/authorized_keys"
+		chmod 0700 "/target$home/.ssh"
+		chmod 0600 "/target$home/.ssh/authorized_keys"
+		in-target chown -R "$service_user:" "$home/.ssh"
+		echo "SSH: $(grep -c . "$access/authorized_keys") ključ(eva) za $service_user"
+	fi
+	if [ -f "$access/servisna-prava" ]; then
+		sudoers=/etc/sudoers.d/toppos-servis
+		printf '# TopPos ISO (--servisna-prava): servisni korisnik bez lozinke za sudo.\n%s ALL=(ALL:ALL) NOPASSWD: ALL\n' \
+			"$service_user" > "/target$sudoers"
+		chmod 0440 "/target$sudoers"
+		in-target visudo -cf "$sudoers" || { rm -f "/target$sudoers"; echo "visudo ne prihvata $sudoers."; exit 1; }
+		for group in adm systemd-journal; do
+			if chroot /target getent group "$group" > /dev/null; then
+				in-target usermod --append --groups "$group" "$service_user"
+			fi
+		done
+		echo "Servisna prava za $service_user: sudo bez lozinke, adm, systemd-journal"
+	fi
+fi
+
 # Izvori za kasnija ažuriranja (mreža) se uključuju tek pri prvom boot-u: završni koraci instalera posle late_command
 # (apt-cdrom-setup) pokreću apt-get update nad aktivnim izvorima, a instalacija ne sme da zavisi od mreže.
 cat > /target/etc/apt/toppos-izvori.list << EOF
