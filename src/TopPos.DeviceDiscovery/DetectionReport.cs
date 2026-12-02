@@ -46,6 +46,9 @@ namespace TopPos.DeviceDiscovery
 
 		public string? ConfigPath { get; init; }
 
+		/// <summary>Model kontrolera koji je izabrao operater (<c>--controller-type</c>); <c>null</c> = traženi svi modeli.</summary>
+		public string? ControllerType { get; init; }
+
 		public IReadOnlyList<SerialPortInfo> SerialPorts { get; init; } = [];
 
 		public List<DetectedDevice> Devices { get; } = [];
@@ -99,6 +102,9 @@ namespace TopPos.DeviceDiscovery
 			text.AppendLine(SerialPorts.Count == 0
 								? "Serijski portovi: nijedan"
 								: $"Serijski portovi: {string.Join(", ", SerialPorts.Select(Describe))}");
+			if (ControllerType != null) {
+				text.AppendLine($"Model kontrolera: {ControllerType} (izabran; Locker.ControllerType se ne menja)");
+			}
 			foreach (var role in Roles) {
 				text.AppendLine($"{RoleName(role),-15}{RoleResult(role)}");
 			}
@@ -114,6 +120,7 @@ namespace TopPos.DeviceDiscovery
 		public string ToJson()
 			=> JsonSerializer.Serialize(new {
 				ConfigPath,
+				ControllerType,
 				SerialPorts,
 				Status = Roles.ToDictionary(role => role, StatusOf),
 				Devices,
@@ -140,6 +147,7 @@ namespace TopPos.DeviceDiscovery
 			}
 			var report = new DetectionReport {
 				ConfigPath = data.ConfigPath,
+				ControllerType = data.ControllerType,
 				SerialPorts = data.SerialPorts ?? [],
 				Interrupted = data.Interrupted,
 				ControllerUnverified = data.ControllerUnverified,
@@ -154,7 +162,7 @@ namespace TopPos.DeviceDiscovery
 			return report;
 		}
 
-		private sealed record JsonData(string? ConfigPath, List<SerialPortInfo>? SerialPorts, List<DetectedDevice>? Devices,
+		private sealed record JsonData(string? ConfigPath, string? ControllerType, List<SerialPortInfo>? SerialPorts, List<DetectedDevice>? Devices,
 									   Dictionary<DeviceRole, string>? Skipped, List<string>? Notes, bool Interrupted, bool ControllerUnverified,
 									   bool ControllerAddressConflict, List<JsonAttempt>? Attempts);
 

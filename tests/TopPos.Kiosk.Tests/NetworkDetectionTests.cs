@@ -346,6 +346,73 @@ namespace TopPos.Kiosk.Tests
 			Assert.False(network.Called);
 		}
 
+		// ---- izabran model kontrolera (--controller-type, odluka korisnika 3.12.2026) ----
+
+		[Fact]
+		public void Controller_type_argument_takes_only_known_models()
+		{
+			Assert.Equal("SerialDailyExpress", DetectionCommandLine.ParseDetect(["--detect", "--controller-type", "SerialDailyExpress"]).ControllerType);
+			Assert.Null(DetectionCommandLine.ParseDetect(["--detect"]).ControllerType);
+			Assert.Throws<ArgumentException>(() => DetectionCommandLine.ParseDetect(["--detect", "--controller-type", "Kerong"]));
+			Assert.Throws<ArgumentException>(() => DetectionCommandLine.ParseDetect(["--detect", "--controller-type", "serial"]));
+			Assert.Throws<ArgumentException>(() => DetectionCommandLine.ParseDetect(["--detect", "--controller-type"]));
+		}
+
+		[Fact]
+		public async Task Chosen_serial_model_is_probed_only_with_its_protocol_and_without_the_network()
+		{
+			var network = new FakeNetwork { Bu = [new BuModule(IPAddress.Parse("192.168.0.178"), "00:14:97:0A:0B:0C")] };
+			var requests = new List<SerialProbeRequest>();
+			// Uređaj odgovara na oba serijska protokola: bez izbora bi bio dvosmislen.
+			var serial = new FakeSerial(r => {
+				requests.Add(r);
+				return r.Kind is SerialProbeKind.Serial or SerialProbeKind.SerialDailyExpress ? SerialProbeResult.Found : SerialProbeResult.NotFound;
+			});
+
+			var report = await new DeviceDetector(serial, TextWriter.Null, network).DetectAsync([new SerialPortInfo("/dev/ttyS0", "/dev/ttyS0", "uart")], null,
+																								  CancellationToken.None, Scan(), "SerialDailyExpress");
+
+			Assert.Equal("SerialDailyExpress", Assert.Single(report.Devices).Type);
+			Assert.Equal(DeviceStatus.Found, report.StatusOf(DeviceRole.LockController));
+			Assert.DoesNotContain(requests, r => r.Kind == SerialProbeKind.Serial);
+			Assert.False(network.Called);
+			Assert.Contains("\"ControllerType\": \"SerialDailyExpress\"", report.ToJson());
+			Assert.Equal("SerialDailyExpress", DetectionReport.FromJson(report.ToJson()).ControllerType);
+		}
+
+		[Fact]
+		public async Task Chosen_serial_model_that_is_not_found_is_not_found_not_skipped()
+		{
+			var network = new FakeNetwork();
+
+			var report = await new DeviceDetector(new FakeSerial(_ => SerialProbeResult.NotFound), TextWriter.Null, network)
+							 .DetectAsync([new SerialPortInfo("/dev/ttyS0", "/dev/ttyS0", "uart")], null, CancellationToken.None, Scan(), "Serial");
+
+			Assert.Equal(DeviceStatus.NotFound, report.StatusOf(DeviceRole.LockController));
+			Assert.False(network.Called);
+		}
+
+		[Fact]
+		public async Task Chosen_network_model_skips_serial_controller_probes()
+		{
+			var network = new FakeNetwork { Bu = [new BuModule(IPAddress.Parse("192.168.0.178"), "00:14:97:0A:0B:0C")] };
+			network.Identities[IPAddress.Parse("192.168.0.178")] = ControllerIdentity.NCU16L;
+			var requests = new List<SerialProbeRequest>();
+			var serial = new FakeSerial(r => {
+				requests.Add(r);
+				return SerialProbeResult.Found;	// serijski kontroler bi „odgovorio“, ali se ne proba
+			});
+
+			var report = await new DeviceDetector(serial, TextWriter.Null, network).DetectAsync([new SerialPortInfo("/dev/ttyS0", "/dev/ttyS0", "uart"),
+																								  new SerialPortInfo("/dev/ttyS1", "/dev/ttyS1", "uart"),
+																								  new SerialPortInfo("/dev/ttyS2", "/dev/ttyS2", "uart")],
+																								 null, CancellationToken.None, Scan(), "NCU24L");
+
+			Assert.DoesNotContain(requests, r => r.Kind is SerialProbeKind.Serial or SerialProbeKind.SerialDailyExpress);
+			Assert.Equal("NCU16L", Assert.Single(report.Devices, d => d.Role == DeviceRole.LockController).Type);
+			Assert.Contains(report.Notes, note => note.Contains("javlja NCU16L, a izabran je NCU24L"));
+		}
+
 		private static NetworkScan Scan() => new([new LocalSubnet(IPAddress.Parse("192.168.0.10"), 24)], [], 4001);
 
 		private static Task<DetectionReport> Detect(FakeNetwork network)

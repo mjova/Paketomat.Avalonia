@@ -217,7 +217,11 @@ sudo /opt/toppos-kiosk/current/detect.sh --write    # i upis u /etc/toppos-kiosk
 sudo systemctl start toppos-kiosk
 ```
 Opcije: `--json` (izveštaj kao JSON), `--serial <port>` (samo zadati portovi), `--range <opseg>` (mrežni kontroler i u
-opsegu, npr. `192.168.1.0/24` ili `192.168.1.50`; najviše /22), `--tcp-port <n>` (radni port BU-a, podrazumevano 4001).
+opsegu, npr. `192.168.1.0/24` ili `192.168.1.50`; najviše /22), `--tcp-port <n>` (radni port BU-a, podrazumevano 4001),
+`--controller-type <Serial|SerialDailyExpress|NCU16L|NCU24L>` (model kontrolera koji je izabrao operater, odluka korisnika
+3.12.2026: serijski modeli se probom ne razlikuju pouzdano). Uz izabran model proba se samo njegov protokol: serijski model
+bez mreže, mrežni bez serijskih proba kontrolera. `--write` tada upisuje samo port ili adresu, a `Locker.ControllerType`
+ne menja; izveštaj (i JSON, polje `ControllerType`) navodi izabran model, a drugi mrežni model na adresi BU-a je napomena.
 Izlaz: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 detekcija ili upis nije izvršen (i kad je
 prekinuta sa Ctrl+C). Log: `/var/log/toppos-kiosk/detekcija-*.log`.
 

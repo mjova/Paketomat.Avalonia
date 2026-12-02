@@ -2,9 +2,11 @@
 # Detekcija uređaja paketomata (POS terminal, barkod skener, kontroler) za tehničara; ide uz program u svakom izdanju:
 #   sudo systemctl stop toppos-kiosk
 #   sudo /opt/toppos-kiosk/current/detect.sh [--write] [--json] [--serial <port>]... [--range <opseg>]... [--tcp-port <n>]
+#     [--controller-type <Serial|SerialDailyExpress|NCU16L|NCU24L>]
 #   sudo systemctl start toppos-kiosk
 # Probe samo čitaju stanje (nikad ne otvaraju vrata). Izveštaj ide na ekran, log u /var/log/toppos-kiosk/detekcija-*.log.
 # --write: uređaje nađene tačno jednom upisuje u /etc/toppos-kiosk/app-configuration.json (pre toga kopija .bak).
+# --controller-type: model koji je izabrao operater; proba se samo on, a Locker.ControllerType se ne upisuje.
 # Kiosk mora biti zaustavljen: drži serijske portove i jedinu vezu sa mrežnim kontrolerom (program to proverava i sam).
 # Izlaz: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 detekcija ili upis nije izvršen.
 set -euo pipefail

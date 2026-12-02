@@ -127,6 +127,42 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		[Fact]
+		public void Chosen_controller_type_writes_only_the_port_and_keeps_the_type()
+		{
+			File.WriteAllText(_config, Original.Replace("\"ControllerType\": \"NCU24L\"", "\"ControllerType\": \"SerialDailyExpress\""));
+
+			var update = ConfigurationWriter.Apply(_config, Report("SerialDailyExpress", new DetectedDevice(DeviceRole.LockController, "SerialDailyExpress", "/dev/serial/by-id/usb-FTDI-if00", 9600, "/dev/ttyUSB0", "usb")), __now);
+
+			var locker = JsonNode.Parse(File.ReadAllText(_config))!["Locker"]!;
+			Assert.Equal("SerialDailyExpress", (string?) locker["ControllerType"]);
+			Assert.Equal("/dev/serial/by-id/usb-FTDI-if00", (string?) locker["ComPort"]!["PortName"]);
+			Assert.DoesNotContain(update.Changes, change => change.Path == "Locker.ControllerType");
+			Assert.DoesNotContain(update.Notes, note => note.StartsWith("Upozorenje"));
+		}
+
+		[Fact]
+		public void Chosen_controller_type_other_than_configured_is_a_warning_and_not_written()
+		{
+			var update = ConfigurationWriter.Apply(_config, Report("Serial", new DetectedDevice(DeviceRole.LockController, "Serial", "/dev/ttyS0", 115200, "/dev/ttyS0", "uart")), __now);
+
+			Assert.Equal("NCU24L", (string?) JsonNode.Parse(File.ReadAllText(_config))!["Locker"]!["ControllerType"]);
+			Assert.Contains(update.Notes, note => note.Contains("Locker.ControllerType je NCU24L, a detekcija je tražila Serial"));
+		}
+
+		[Theory]
+		[InlineData("SerialDailyExpress", "Serial", "/dev/ttyS0")]			// serijski drugog modela
+		[InlineData("NCU24L", "Serial", "/dev/ttyS0")]						// serijski uz mrežni model
+		[InlineData("Serial", "NCU24L", "192.168.0.50:4001")]				// mrežni uz serijski model
+		[InlineData("Kerong", "Serial", "/dev/ttyS0")]						// model koji detekcija ne zna
+		public void Report_whose_controller_does_not_match_the_chosen_type_is_refused(string chosen, string type, string location)
+		{
+			var device = new DetectedDevice(DeviceRole.LockController, type, location, type == "Serial" ? 115200 : null, location, type == "Serial" ? "uart" : "tcp");
+
+			Assert.Throws<InvalidOperationException>(() => ConfigurationWriter.Apply(_config, Report(chosen, device), __now));
+			Assert.Equal(Original, File.ReadAllText(_config));
+		}
+
+		[Fact]
 		public void Door_count_that_does_not_fit_the_controller_type_is_a_warning()
 		{
 			File.WriteAllText(_config, """{ "Locker": { "LockerId": "PKT-1", "LockerBoxCount": 240, "ControllerType": "NCU24L" } }""");
@@ -269,9 +305,11 @@ namespace TopPos.Kiosk.Tests
 			return long.Parse(output.Trim());
 		}
 
-		private DetectionReport Report(params DetectedDevice[] devices)
+		private DetectionReport Report(params DetectedDevice[] devices) => Report(null, devices);
+
+		private DetectionReport Report(string? controllerType, params DetectedDevice[] devices)
 		{
-			var report = new DetectionReport { ConfigPath = _config, SerialPorts = [new SerialPortInfo("/dev/ttyS0", "/dev/ttyS0", "uart")] };
+			var report = new DetectionReport { ConfigPath = _config, ControllerType = controllerType, SerialPorts = [new SerialPortInfo("/dev/ttyS0", "/dev/ttyS0", "uart")] };
 			report.Devices.AddRange(devices);
 			return report;
 		}

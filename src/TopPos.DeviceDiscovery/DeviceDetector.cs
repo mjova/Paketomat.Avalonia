@@ -1,4 +1,5 @@
 using System.Net;
+using TopPos.LockController;
 using TopPos.Platform;
 
 namespace TopPos.DeviceDiscovery
@@ -11,23 +12,37 @@ namespace TopPos.DeviceDiscovery
 	/// </summary>
 	public sealed class DeviceDetector(ISerialProbeRunner runner, TextWriter progress, INetworkProbes? network = null)
 	{
+		/// <param name="controllerType">
+		/// Model koji je izabrao operater (<see cref="DetectionOptions.ControllerType"/>): serijski model se traži samo svojim
+		/// protokolom i bez mreže, mrežni samo na mreži. <c>null</c>: oba serijska protokola, pa mreža ako serijski nije nađen.
+		/// </param>
 		public async Task<DetectionReport> DetectAsync(IReadOnlyList<SerialPortInfo> ports, string? configPath, CancellationToken cancellationToken,
-													   NetworkScan? networkScan = null)
+													   NetworkScan? networkScan = null, string? controllerType = null)
 		{
-			var report = new DetectionReport { ConfigPath = configPath, SerialPorts = ports };
+			var report = new DetectionReport { ConfigPath = configPath, SerialPorts = ports, ControllerType = controllerType };
 			var free = ports.ToList();
+			bool networkModel = controllerType is LockControllerTypes.NCU16L or LockControllerTypes.NCU24L;
 			try {
 				await FindOnSerialPorts(DeviceRole.PosTerminal, SerialProbeKind.Pos, "POS", free, report, cancellationToken);
 				await FindOnSerialPorts(DeviceRole.BarcodeScanner, SerialProbeKind.BarcodeScanner, "BarcodeScanner", free, report, cancellationToken);
-				await FindSerialControllers(free, report, cancellationToken);
+				if (!networkModel) {
+					await FindSerialControllers(free, report, controllerType, cancellationToken);
+				}
 				if (report.Devices.Any(d => d.Role == DeviceRole.LockController)) {
 					progress.WriteLine($"{DetectionReport.RoleName(DeviceRole.LockController)} nađen na serijskom portu; mreža se ne pretražuje");
 				}
+				else if (controllerType != null && !networkModel) {
+					progress.WriteLine($"{DetectionReport.RoleName(DeviceRole.LockController)} {controllerType} je serijski model; mreža se ne pretražuje");
+				}
 				else if (network == null || networkScan == null) {
-					report.Skipped[DeviceRole.LockController] = "na serijskim portovima nije nađen; mreža nije pretražena";
+					report.Skipped[DeviceRole.LockController] = networkModel ? "mreža nije pretražena" : "na serijskim portovima nije nađen; mreža nije pretražena";
 				}
 				else {
 					await FindNetworkControllers(network, networkScan, report, cancellationToken);
+					// Mrežni modeli se razlikuju odgovorom; drugi model na adresi se upisuje (adresa BU-a), uz napomenu.
+					foreach (var other in report.Devices.Where(d => d.Role == DeviceRole.LockController && controllerType != null && d.Type != controllerType)) {
+						report.Notes.Add($"Na {other.Location} se javlja {other.Type}, a izabran je {controllerType}: proveriti model (Locker.ControllerType se ne menja).");
+					}
 				}
 			}
 			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
@@ -127,14 +142,19 @@ namespace TopPos.DeviceDiscovery
 		/// <summary>
 		/// Oba serijska tipa na svakom preostalom portu: protokoli se razlikuju samo bajtovima (v2 8a42c1d), pa uređaj koji
 		/// odgovori na oba upita ostaje dvosmislen u izveštaju (bira tehničar). Serial je obično RS232 na ploči (ttyS),
-		/// DailyExpress USB adapter (ttyUSB).
+		/// DailyExpress USB adapter (ttyUSB). Sa izabranim modelom (<paramref name="controllerType"/>) samo njegov protokol.
 		/// </summary>
-		private async Task FindSerialControllers(List<SerialPortInfo> free, DetectionReport report, CancellationToken cancellationToken)
+		private async Task FindSerialControllers(List<SerialPortInfo> free, DetectionReport report, string? controllerType, CancellationToken cancellationToken)
 		{
-			progress.WriteLine($"{DetectionReport.RoleName(DeviceRole.LockController)} probam {free.Count} serijskih portova (Serial, SerialDailyExpress)");
+			SerialProbeKind[] kinds = controllerType switch {
+				LockControllerTypes.Serial => [SerialProbeKind.Serial],
+				LockControllerTypes.SerialDailyExpress => [SerialProbeKind.SerialDailyExpress],
+				_ => [SerialProbeKind.Serial, SerialProbeKind.SerialDailyExpress],
+			};
+			progress.WriteLine($"{DetectionReport.RoleName(DeviceRole.LockController)} probam {free.Count} serijskih portova ({string.Join(", ", kinds)})");
 			foreach (var port in free.ToList()) {
 				bool found = false;
-				foreach (var kind in (SerialProbeKind[]) [SerialProbeKind.Serial, SerialProbeKind.SerialDailyExpress]) {
+				foreach (var kind in kinds) {
 					var result = await ProbePort(DeviceRole.LockController, kind, kind.ToString(), port, report, cancellationToken);
 					found |= result == SerialProbeResult.Found;
 					if (result == SerialProbeResult.PortUnavailable) {

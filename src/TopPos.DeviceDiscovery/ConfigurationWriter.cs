@@ -66,6 +66,9 @@ namespace TopPos.DeviceDiscovery
 			if (report.Interrupted) {
 				throw new InvalidOperationException("Detekcija je prekinuta: konfiguracija se ne menja.");
 			}
+			if (report.ControllerType != null && !DetectionCommandLine.ControllerTypes.Contains(report.ControllerType)) {
+				throw new InvalidOperationException($"Neispravan model kontrolera u izveštaju ({report.ControllerType}): konfiguracija se ne menja.");
+			}
 			if (!File.Exists(configPath)) {
 				throw new InvalidOperationException($"Nema {configPath}: --write menja postojeću konfiguraciju (šablon sa instalacije ili sa portala).");
 			}
@@ -84,7 +87,7 @@ namespace TopPos.DeviceDiscovery
 					continue;
 				}
 				var device = report.Devices.Single(d => d.Role == role);
-				Validate(device);
+				Validate(device, report.ControllerType);
 				found[role] = device;
 			}
 			SkipPortCollisions(root, found, update);
@@ -103,7 +106,14 @@ namespace TopPos.DeviceDiscovery
 						break;
 					case DeviceRole.LockController:
 						var locker = Child(root, "Locker");
-						Set(update, locker, "Locker", "ControllerType", device.Type);
+						// Izabran model (--controller-type) postavlja operater; detekcija upisuje samo port ili adresu.
+						string controllerType = report.ControllerType ?? device.Type;
+						if (report.ControllerType == null) {
+							Set(update, locker, "Locker", "ControllerType", device.Type);
+						}
+						else if (Text(locker["ControllerType"]) != report.ControllerType) {
+							update.Notes.Add($"Upozorenje: Locker.ControllerType je {Text(locker["ControllerType"]) ?? "prazan"}, a detekcija je tražila {report.ControllerType} (ne menja se).");
+						}
 						if (IsNetworkController(device.Type)) {
 							var (address, port) = SplitEndpoint(device.Location);
 							var tcp = Child(locker, "TcpController");
@@ -114,8 +124,8 @@ namespace TopPos.DeviceDiscovery
 							SetPort(update, Child(locker, "ComPort"), "Locker.ComPort", device);
 						}
 						int boxCount = locker["LockerBoxCount"] is JsonValue count && count.TryGetValue(out int parsedCount) ? parsedCount : 0;
-						if (LockControllerTypes.ValidateDoorCount(device.Type, boxCount) is { } doorCountError) {
-							update.Notes.Add($"Upozorenje: Locker.LockerBoxCount ({boxCount}) i tip {device.Type}: {doorCountError}");
+						if (LockControllerTypes.ValidateDoorCount(controllerType, boxCount) is { } doorCountError) {
+							update.Notes.Add($"Upozorenje: Locker.LockerBoxCount ({boxCount}) i tip {controllerType}: {doorCountError}");
 						}
 						break;
 				}
@@ -137,11 +147,15 @@ namespace TopPos.DeviceDiscovery
 
 		/// <summary>
 		/// Vrednosti iz izveštaja pre upisa: tip odgovara ulozi i prenosu, serijski port je ime bez kontrolnih znakova, brzina je
-		/// jedna od onih koje detekcija proba, mrežni kontroler ima IPv4 adresu i port 1–65535.
+		/// jedna od onih koje detekcija proba, mrežni kontroler ima IPv4 adresu i port 1–65535. Uz izabran model kontrolera
+		/// (<paramref name="controllerType"/>) serijski kontroler mora biti tog modela, a mrežni mrežni.
 		/// </summary>
-		private static void Validate(DetectedDevice device)
+		private static void Validate(DetectedDevice device, string? controllerType)
 		{
 			string? error = device.Role switch {
+				DeviceRole.LockController when controllerType != null
+											   && (IsNetworkController(controllerType) ? !IsNetworkController(device.Type) : device.Type != controllerType)
+					=> $"tip kontrolera {device.Type}, izabran {controllerType}",
 				DeviceRole.PosTerminal when device.Type != "POS" => $"tip {device.Type}",
 				DeviceRole.BarcodeScanner when device.Type != "BarcodeScanner" => $"tip {device.Type}",
 				DeviceRole.LockController when !IsNetworkController(device.Type) && device.Type is not (LockControllerTypes.Serial or LockControllerTypes.SerialDailyExpress)

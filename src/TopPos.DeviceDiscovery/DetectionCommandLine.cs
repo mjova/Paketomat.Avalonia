@@ -1,3 +1,5 @@
+using TopPos.LockController;
+
 namespace TopPos.DeviceDiscovery
 {
 	/// <summary>Opcije detekcije (<c>--detect</c>).</summary>
@@ -20,6 +22,12 @@ namespace TopPos.DeviceDiscovery
 
 		/// <summary>Radni port BU modula (kiosk: <c>Locker.TcpController.Port</c>, podrazumevano 4001).</summary>
 		public int TcpPort { get; init; } = DetectionCommandLine.DefaultTcpPort;
+
+		/// <summary>
+		/// Model kontrolera koji je izabrao operater (<c>Locker.ControllerType</c>; odluka korisnika 3.12.2026: serijski modeli se
+		/// probom ne razlikuju pouzdano): proba se samo njegov protokol, a tip se ne upisuje. <c>null</c>: svi tipovi, kao ranije.
+		/// </summary>
+		public string? ControllerType { get; init; }
 	}
 
 	/// <summary>Jedna proba serijskog porta u podprocesu (<c>--detect-probe</c>).</summary>
@@ -44,17 +52,24 @@ namespace TopPos.DeviceDiscovery
 		public const string Apply = "--detect-apply";
 		public const int DefaultTcpPort = 4001;
 
+		/// <summary>Modeli kontrolera koje detekcija ume da proba (<c>--controller-type</c>), kako se pišu u <c>Locker.ControllerType</c>.</summary>
+		public static IReadOnlyList<string> ControllerTypes { get; } =
+			[LockControllerTypes.Serial, LockControllerTypes.SerialDailyExpress, LockControllerTypes.NCU16L, LockControllerTypes.NCU24L];
+
 		public const string Usage =
 			"""
 			Detekcija uređaja paketomata (kiosk mora biti zaustavljen):
 			  TopPos.Kiosk --detect [--json] [--write] [--config <app-configuration.json>] [--serial <port>]... [--range <opseg>]... [--tcp-port <n>]
-			    --json      izveštaj kao JSON
-			    --write     uređaje nađene tačno jednom upisati u konfiguraciju (pre toga rezervna kopija .bak)
-			    --config    konfiguracija (podrazumevano iz foldera konfiguracije)
-			    --serial    proba samo zadati port (može više puta); bez njega svi serijski portovi uređaja
-			    --range     mrežni kontroler traži i u ovom opsegu (192.168.0.0/24 ili 192.168.0.178; može više puta),
-			                uz podmreže mrežnih kartica
-			    --tcp-port  radni port BU modula (podrazumevano 4001)
+			                        [--controller-type <tip>]
+			    --json             izveštaj kao JSON
+			    --write            uređaje nađene tačno jednom upisati u konfiguraciju (pre toga rezervna kopija .bak)
+			    --config           konfiguracija (podrazumevano iz foldera konfiguracije)
+			    --serial           proba samo zadati port (može više puta); bez njega svi serijski portovi uređaja
+			    --range            mrežni kontroler traži i u ovom opsegu (192.168.0.0/24 ili 192.168.0.178; može više puta),
+			                       uz podmreže mrežnih kartica
+			    --tcp-port         radni port BU modula (podrazumevano 4001)
+			    --controller-type  model kontrolera (Serial, SerialDailyExpress, NCU16L, NCU24L): proba se samo on, a
+			                       Locker.ControllerType se ne upisuje; bez njega svi modeli
 			Izlazni kod: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 detekcija (ili sve probe
 			nekog uređaja) nije izvršena.
 			""";
@@ -95,6 +110,7 @@ namespace TopPos.DeviceDiscovery
 			var serialPorts = new List<string>();
 			var ranges = new List<string>();
 			int tcpPort = DefaultTcpPort;
+			string? controllerType = null;
 			for (int i = 1; i < args.Count; i++) {
 				switch (args[i]) {
 					case "--json":
@@ -118,11 +134,18 @@ namespace TopPos.DeviceDiscovery
 						string port = Value(args, ref i);
 						tcpPort = int.TryParse(port, out int parsedPort) && parsedPort is > 0 and < 65536 ? parsedPort : throw new ArgumentException($"Neispravan port: {port}");
 						break;
+					case "--controller-type":
+						string type = Value(args, ref i);
+						controllerType = ControllerTypes.Contains(type) ? type : throw new ArgumentException($"Nepoznat model kontrolera: {type} (može: {string.Join(", ", ControllerTypes)})");
+						break;
 					default:
 						throw new ArgumentException($"Nepoznat argument: {args[i]}");
 				}
 			}
-			return new DetectionOptions { Json = json, Write = write, ConfigPath = configPath, SerialPorts = serialPorts, Ranges = ranges, TcpPort = tcpPort };
+			return new DetectionOptions {
+				Json = json, Write = write, ConfigPath = configPath, SerialPorts = serialPorts, Ranges = ranges, TcpPort = tcpPort,
+				ControllerType = controllerType,
+			};
 		}
 
 		public static SerialProbeInvocation ParseProbe(IReadOnlyList<string> args)

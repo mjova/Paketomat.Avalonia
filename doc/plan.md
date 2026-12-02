@@ -235,7 +235,9 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [x] Detekcija uređaja za tehničara (zahtev korisnika 1.12.2026): `TopPos.Kiosk --detect` / `detect.sh [--write]` — POS,
       skener, serijski (Serial, SerialDailyExpress) i mrežni kontroleri (NCU16L/NCU24L iza BU: UDP, web interfejs, radni
       port), samo upiti za čitanje; upis u konfiguraciju atomski, pod bravom instalacije (`doc/deploy-linux.md`). E2E na
-      Kiosk3 sa simulatorima 1.12.2026; na pravom hardveru (POS, skener, BU) još nije probano
+      Kiosk3 sa simulatorima 1.12.2026; na pravom hardveru (POS, skener, BU) još nije probano. `--controller-type` (zahtev
+      Agenta, odluka korisnika 3.12.2026: model bira operater u portalu): proba samo izabranog modela, upis bez
+      `Locker.ControllerType`; Agent poziva `detect.sh --write --json` (komanda `detect-devices`)
 - [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps

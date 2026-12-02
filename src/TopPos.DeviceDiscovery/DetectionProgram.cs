@@ -79,7 +79,7 @@ namespace TopPos.DeviceDiscovery
 				using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, context => { context.Cancel = true; stop.Cancel(); });
 				using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; stop.Cancel(); });
 				var detector = new DeviceDetector(ProcessSerialProbeRunner.ForCurrentProcess(), progress, new NetworkProbes(new TextWriterLogger(networkLog)));
-				var report = detector.DetectAsync(ports, usableConfigPath, stop.Token, networkScan).GetAwaiter().GetResult();
+				var report = detector.DetectAsync(ports, usableConfigPath, stop.Token, networkScan, options.ControllerType).GetAwaiter().GetResult();
 
 				Console.Out.WriteLine(options.Json ? report.ToJson() : Environment.NewLine + report.ToText());
 				string? logFile = WriteLog(paths.LogDirectory, report, networkLog.ToString());
