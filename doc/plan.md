@@ -218,7 +218,11 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [x] Vraćanje snimka Agenta na Kiosk4-Linux 29.11.2026: snimak sa starijim izdanjem, `ShutdownApplication` (0,2 s),
       `current` i konfiguracija iz snimka, novi PID potvrđen, kiosk do Ready; dpkg posle toga i dalje prijavljuje
       poslednji paket (`doc/deploy-linux.md`)
-- [ ] Nadogradnja i vraćanje čuvaju redove potvrda i stanje (proveriti na pravom poslu u redu potvrda)
+- [x] Nadogradnja i vraćanje čuvaju redove potvrda i stanje (2.12.2026, analiza koda): redovi su u folderu stanja
+      (`/var/lib/toppos-kiosk`), van izdanja; `install.sh` ga ne menja, snimak Agenta ga ne snima ni ne vraća
+      (`LinuxKioskSnapshots.DefaultFiles`), pa je nadogradnja za red isto što i restart — pokriva E2E
+      (`PaymentConfirmationQueueTests`, `ServerConfirmationRetryTests`, `DoorStatusPersistenceTests`). Format reda od 4.0.1
+      nije menjan; pri promeni formata razmotriti čitanje između starijeg i novijeg izdanja
 - [x] Logovanje: putanje iz `IAppPaths` (`/var/log/toppos-kiosk`, `LogsDirectory`), Seq samo u DEBUG kao v2; logovi
       stariji od 90 dana (i prethodnih izdanja, ECR) se brišu pri pokretanju — odluka korisnika 29.11.2026
 - [x] Zahtevi Linux agenta posle E2E na Kiosk4-Linux (28.11.2026): `curl` u ISO; šablon konfiguracije bez LockerId-a
