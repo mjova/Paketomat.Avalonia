@@ -1,14 +1,17 @@
 # Izdanje kiosk-a (Windows i Linux)
 
-Izdanje se pravi na Windows-u, jednom skriptom za obe platforme (F5, odluke korisnika 29.11.2026). To je naslednik v2
-`InnoSetup\increment-version-and-build.ps1`:
+Izdanje se pravi na Windows-u (F5, odluke korisnika 29.11.2026). To je naslednik v2
+`InnoSetup\increment-version-and-build.ps1`. Zvanično izdanje je samo Linux paket (v4 je samo za Linux od 1.12.2026):
 
 ```
-.\deploy\build-release.ps1                  # patch: 4.0.3 → 4.0.4
-.\deploy\build-release.ps1 -Increment minor # ili major; none = ista verzija, samo ako još nije izdata
+deploy\build-release.cmd                    # patch: 4.0.3 → 4.0.4 (dvoklik radi isto)
+deploy\build-release.cmd -Increment minor   # ili major; none = ista verzija, samo ako još nije izdata
 ```
 
-Potrebno na mašini: .NET SDK, Git for Windows (Git Bash za `publish.sh`), Inno Setup 6 (`ISCC.exe`) i privatni ključ
+`build-release.cmd` poziva `build-release.ps1` sa `-SkipWindows`; direktan poziv `.ps1` bez tog prekidača pravi i
+Windows paket (traži Inno Setup).
+
+Potrebno na mašini: .NET SDK, Git for Windows (Git Bash za `publish.sh`), za Windows paket Inno Setup 6 (`ISCC.exe`) i privatni ključ
 paketomata `r:\TopPos\paketomat\paketomat-signing.key` (isti kao za v2; bez ključa izdanja nema). `openssl` nije
 potreban: potpisuje `tools/TopPos.Release` (.NET RSA, isti RSA-SHA256 PKCS#1 v1.5 kao `openssl dgst -sha256 -sign`).
 

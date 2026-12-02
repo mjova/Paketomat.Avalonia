@@ -5,15 +5,21 @@
 # prikaz dok kiosk još radi. Granica čekanja je TimeoutStopSec servisa (posle nje SIGKILL svima).
 program_dir=$(dirname "$(readlink -f "$0")")
 
+# Signal koji stigne pre nego što je PID novog cage-a poznat: start se preskače, ili se signal prosleđuje odmah posle
+# starta. Stari PID se briše pre starta, da stop() ne gađa završen proces (PID može biti ponovo dodeljen).
 start_cage() {
+	cage_pid=
+	[ -z "$stopping" ] || return 0
 	started=$(date +%s)
 	/usr/bin/cage -d -- "$program_dir/TopPos.Kiosk" &
 	cage_pid=$!
+	[ -z "$stopping" ] || stop
 }
 
 stop() {
 	interrupted=1
 	stopping=1
+	[ -n "$cage_pid" ] || return 0
 	kiosk_pid=$(pgrep -P "$cage_pid" -x TopPos.Kiosk | head -n 1)
 	if [ -n "$kiosk_pid" ]; then
 		kill -TERM "$kiosk_pid" 2> /dev/null
@@ -28,6 +34,8 @@ stop() {
 # (signal stigao posle završenog wait-a), pa ostaje prethodni; na prvom wait-u (cage ne postoji) ostaje 127.
 wait_cage() {
 	status=127
+	# Gašenje traženo pre starta: nema procesa, izlaz kao posle urednog gašenja.
+	[ -n "$cage_pid" ] || { status=0; return; }
 	while :; do
 		interrupted=
 		wait "$cage_pid"
@@ -50,6 +58,7 @@ if [ -z "${WLR_RENDERER:-}" ]; then
 fi
 
 stopping=
+cage_pid=
 trap stop TERM INT
 start_cage
 wait_cage

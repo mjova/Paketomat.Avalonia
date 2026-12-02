@@ -27,14 +27,15 @@ namespace TopPos.Release.Tests
 		}
 
 		/// <summary>Pravi mali .deb (isti gradilac kao izdanje), da manifest može da pročita Architecture.</summary>
-		private string Deb(string architecture = "amd64")
+		/// <param name="fileArchitecture">Arhitektura u imenu fajla, kad treba da se razlikuje od polja u control-u.</param>
+		private string Deb(string architecture = "amd64", string? fileArchitecture = null)
 		{
 			var control = new DebControl { Package = "toppos-kiosk", Version = "4.0.3", Architecture = architecture, Maintainer = "TopPos", Synopsis = "Kiosk" };
 			using var output = new MemoryStream();
 			DebPackageBuilder.Write(output, new DebPackageSpec(control,
 				[new DebFile("opt/toppos-kiosk/paketomat.ver", DebContent.FromBytes("4.0.3\n"u8.ToArray()), DebModes.Regular)], [],
 				new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero)));
-			return Installer(DebPackageBuilder.FileNameFor(control), output.ToArray());
+			return Installer(DebPackageBuilder.FileNameFor(control with { Architecture = fileArchitecture ?? architecture }), output.ToArray());
 		}
 
 		private string Exe() => Installer("Paketomat_Setup_4.0.3.exe", [.. "MZ"u8, .. new byte[100]]);
@@ -95,6 +96,29 @@ namespace TopPos.Release.Tests
 			using (var zip = ZipFile.OpenRead(Create(Exe(), "windows"))) {
 				Assert.False(JsonDocument.Parse(Read(zip, "release-info.json")).RootElement.TryGetProperty("arch", out _));
 			}
+		}
+
+		[Fact]
+		public void Arch_is_read_from_control_not_from_file_name()
+		{
+			using var zip = ZipFile.OpenRead(Create(Deb("arm64", fileArchitecture: "amd64"), "linux"));
+
+			Assert.Equal("toppos-kiosk_4.0.3_amd64.deb", Assert.Single(JsonDocument.Parse(Read(zip, "release-info.json")).RootElement.GetProperty("files").EnumerateArray()).GetProperty("fileName").GetString());
+			Assert.Equal("arm64", JsonDocument.Parse(Read(zip, "release-info.json")).RootElement.GetProperty("arch").GetString());
+		}
+
+		/// <summary>Oštećena dužina ar člana (negativna, nije broj, duža od paketa): jasna greška, bez petlje i velike alokacije.</summary>
+		[Theory]
+		[InlineData("-60")]
+		[InlineData("abc")]
+		[InlineData("999999999")]
+		public void Corrupt_ar_member_size_is_refused(string size)
+		{
+			byte[] deb = File.ReadAllBytes(Deb());
+			// Prvi član (debian-binary) počinje posle "!<arch>\n"; polje dužine je na bajtovima 48-57 zaglavlja.
+			Encoding.ASCII.GetBytes(size.PadRight(10)).CopyTo(deb, 8 + 48);
+
+			Assert.Throws<InvalidDataException>(() => DebControlReader.ReadField(new MemoryStream(deb), "Architecture"));
 		}
 
 		[Fact]

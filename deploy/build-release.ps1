@@ -1,5 +1,7 @@
 ### build-release.ps1 - izdanje kioska v4 za Windows i Linux (F5; kao v2 InnoSetup\increment-version-and-build.ps1)
 ###
+### Zvanicno izdanje (samo Linux): deploy\build-release.cmd, koji dodaje -SkipWindows. Direktan poziv bez njega pravi i
+### Windows paket.
 ### Upotreba (Windows, iz korena repoa ili bilo gde):
 ###   .\deploy\build-release.ps1                  (patch: 4.0.3 -> 4.0.4)
 ###   .\deploy\build-release.ps1 -Increment minor

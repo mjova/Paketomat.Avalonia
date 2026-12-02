@@ -182,12 +182,16 @@ fi
 
 # ─── RustDesk (--rustdesk): samo izdanje sa spiska rustdesk.sha256 ──────────────────────────────────────────────────
 # GitHub izdanje nema potpis koji bi se ovde proverio, pa je dozvoljen samo tačno taj fajl (SHA256 iz izdanja, upisan u
-# git). Novo izdanje RustDesk-a = nov red u rustdesk.sha256.
+# git). Novo izdanje RustDesk-a = nov red u rustdesk.sha256. Provera, zavisnosti i ISO idu nad istom kopijom u $work, da
+# se između provere i pakovanja ne pročita drugi sadržaj.
 if [ -n "$rustdesk_deb" ]; then
-	say "RustDesk $(basename "$rustdesk_deb")"
+	rustdesk_name=$(basename "$rustdesk_deb")
+	say "RustDesk $rustdesk_name"
+	cp "$rustdesk_deb" "$work/rustdesk.deb"
+	rustdesk_deb="$work/rustdesk.deb"
 	rustdesk_sum=$(sha256sum "$rustdesk_deb" | cut -d' ' -f1)
-	grep -v '^#' "$here/rustdesk.sha256" | awk -v s="$rustdesk_sum" -v n="$(basename "$rustdesk_deb")" '$1 == s && $2 == n { f = 1 } END { exit !f }' \
-		|| die "--rustdesk: $(basename "$rustdesk_deb") (SHA256 $rustdesk_sum) nije na spisku $here/rustdesk.sha256."
+	grep -v '^#' "$here/rustdesk.sha256" | awk -v s="$rustdesk_sum" -v n="$rustdesk_name" '$1 == s && $2 == n { f = 1 } END { exit !f }' \
+		|| die "--rustdesk: $rustdesk_name (SHA256 $rustdesk_sum) nije na spisku $here/rustdesk.sha256."
 	[ "$(head -c 7 "$rustdesk_deb")" = '!<arch>' ] || die "--rustdesk: nije ispravan .deb."
 	rustdesk_package=$(dpkg-deb -f "$rustdesk_deb" Package)
 	rustdesk_version=$(dpkg-deb -f "$rustdesk_deb" Version)
@@ -196,6 +200,10 @@ if [ -n "$rustdesk_deb" ]; then
 		|| die "--rustdesk: .deb nije RustDesk za $arch."
 	echo "RustDesk $rustdesk_package $rustdesk_version: SHA256 sa spiska."
 	out="${out%.iso}-rustdesk$rustdesk_version.iso"
+fi
+# Servisni pristup (SSH ključ, sudo bez lozinke) se vidi u imenu: takav ISO ne prepisuje običan i ne zamenjuje se s njim.
+if [ -n "$ssh_keys" ] || [ "$service_rights" = 1 ]; then
+	out="${out%.iso}-servis.iso"
 fi
 
 # ─── Zvanični netinst ISO, proveren potpisom Debian CD ključa (i kad je dat sa --iso) ────────────────────────────────

@@ -13,6 +13,9 @@ namespace TopPos.Release.Deb
 	{
 		private const int __headerLength = 60;
 
+		/// <summary>Gornja granica za <c>control.tar.gz</c> (kontrolni fajlovi i skripte, nekoliko KiB).</summary>
+		private const long __maxControlBytes = 16 * 1024 * 1024;
+
 		public static string ReadField(string debPath, string field)
 		{
 			using var deb = File.OpenRead(debPath);
@@ -47,9 +50,20 @@ namespace TopPos.Release.Deb
 			while (deb.Position < deb.Length) {
 				string header = Encoding.ASCII.GetString(ReadExactly(deb, __headerLength));
 				string name = header[..16].TrimEnd().TrimEnd('/');
-				long size = long.Parse(header[48..58].TrimEnd(), CultureInfo.InvariantCulture);
+				// Dužina je decimalan broj bez znaka i mora da stane u ostatak paketa: inače Seek unazad ili ogromna alokacija.
+				string sizeText = header[48..58].TrimEnd();
+				if (sizeText.Length == 0 || !sizeText.All(char.IsAsciiDigit)) {
+					throw new InvalidDataException($"Neispravna dužina člana '{name}': '{sizeText}'.");
+				}
+				long size = long.Parse(sizeText, CultureInfo.InvariantCulture);
+				if (size > deb.Length - deb.Position) {
+					throw new InvalidDataException($"Član '{name}' ({size} B) je duži od ostatka paketa.");
+				}
 				if (name == "control.tar.gz") {
-					return ReadExactly(deb, checked((int) size));
+					if (size > __maxControlBytes) {
+						throw new InvalidDataException($"control.tar.gz ima {size} B, najviše {__maxControlBytes} B.");
+					}
+					return ReadExactly(deb, (int) size);
 				}
 				deb.Seek(size + size % 2, SeekOrigin.Current);	// članovi su poravnati na paran bajt
 			}

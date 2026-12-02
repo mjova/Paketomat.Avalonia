@@ -177,7 +177,8 @@ deploy/linux/iso/napravi-iso.sh --paket Installer/deb/toppos-kiosk_<verzija>_amd
 - servisni pristup za probu flote (dok daljinski pristup nije pouzdan; bez opcija ga nema): `--ssh-kljuc <fajl.pub>`
   upisuje javne ključeve u `~/.ssh/authorized_keys` servisnog korisnika, a `--servisna-prava` mu daje sudo bez lozinke
   (`/etc/sudoers.d/toppos-servis`) i čitanje dnevnika (grupe `adm`, `systemd-journal`). Uklanjanje sa mašine:
-  `sudo rm /etc/sudoers.d/toppos-servis` i ključ iz `authorized_keys`;
+  `sudo rm /etc/sudoers.d/toppos-servis` i ključ iz `authorized_keys`. Ime ISO-a sa bilo kojom od ove dve opcije
+  završava se sa `-servis`, da se ne zameni sa običnim;
 - `--rustdesk <rustdesk-unattended-wayland-<verzija>-x86_64.deb>` (GitHub izdanje RustDesk-a; prima se samo fajl čiji je
   SHA256 u `iso/rustdesk.sha256`): paket sa zavisnostima ide u lokalni repozitorijum i instalira se; servis `rustdesk` je
   postavljen, ali nije uključen — podešavanje i sesiju korisnika `toppos` na seat0 radi Agent. Ime ISO-a dobija
