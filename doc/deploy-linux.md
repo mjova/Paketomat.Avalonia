@@ -266,7 +266,8 @@ config-a; važi posle restarta kiosk-a). Sekcija nije obavezna; bez nje važe vr
 ```
 
 - `IdleTimeInSeconds` (30–3600): koliko dugo nema aktivnosti pre paljenja.
-- `Text` (do 200 znakova): `\n` je novi red, npr. `"Dodirni ekran\nTouch the screen"`.
+- `Text` (do 200 znakova): `\n` je novi red, npr. `"Dodirni ekran\nTouch the screen"`. U portalu (polje u jednom redu)
+  se kucaju ista dva znaka `\` i `n`; kiosk ih prikazuje kao novi red.
 - `TextColor`: ime boje (`White`, `Orange`, `Yellow`…) ili `#RRGGBB`; pozadina je uvek crna.
 - `MoveIntervalInSeconds` (2–60): na koliko sekundi tekst menja mesto.
 - Neispravna vrednost se zamenjuje podrazumevanom, uz upozorenje u logu; čuvar se zbog nje ne gasi. Pri startu log

@@ -159,6 +159,17 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal("White", settings.TextColor);
 		}
 
+		/// <summary>Portal ima polje teksta u jednom redu: operater kuca „\n" (dva znaka), a kiosk to prikazuje kao novi red.</summary>
+		[Fact]
+		public void Typed_backslash_n_becomes_new_line()
+		{
+			var config = Read("""{ "ScreenSaver": { "Text": "Dodirni ekran\\nTouch the screen" } }""");
+			Assert.Equal("Dodirni ekran\\nTouch the screen", config.ScreenSaver.Text);
+
+			Assert.Empty(config.ScreenSaver.Normalize(_ => true));
+			Assert.Equal("Dodirni ekran\nTouch the screen", config.ScreenSaver.Text);
+		}
+
 		[Fact]
 		public void Too_long_text_is_replaced()
 		{

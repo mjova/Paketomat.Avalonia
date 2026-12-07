@@ -31,7 +31,10 @@ namespace TopPos.Kiosk
 		/// <summary>Koliko dugo nema aktivnosti pre paljenja.</summary>
 		public int IdleTimeInSeconds { get; set; } = DefaultIdleTimeInSeconds;
 
-		/// <summary>Tekst čuvara; <c>\n</c> je novi red (npr. isti tekst na više jezika, svaki u svom redu).</summary>
+		/// <summary>
+		/// Tekst čuvara; novi red (npr. isti tekst na više jezika, svaki u svom redu) je JSON <c>\n</c> ili dva znaka <c>\</c> i
+		/// <c>n</c> — portal ima polje u jednom redu, pa operater kuca baš njih (<see cref="Normalize"/> ih pretvara).
+		/// </summary>
 		public string Text { get; set; } = DefaultText;
 
 		/// <summary>Boja teksta (ime, npr. <c>White</c>, <c>Orange</c>, <c>Yellow</c>, ili <c>#RRGGBB</c>); pozadina je crna.</summary>
@@ -59,6 +62,7 @@ namespace TopPos.Kiosk
 				warnings.Add($"ScreenSaver.{nameof(MoveIntervalInSeconds)} je {MoveIntervalInSeconds}, a mora biti {MinMoveIntervalInSeconds}..{MaxMoveIntervalInSeconds}: koristi se {DefaultMoveIntervalInSeconds}.");
 				MoveIntervalInSeconds = DefaultMoveIntervalInSeconds;
 			}
+			Text = Text?.Replace("\\n", "\n")!;
 			if (string.IsNullOrWhiteSpace(Text) || Text.Length > MaxTextLength) {
 				warnings.Add($"ScreenSaver.{nameof(Text)} mora biti neprazan, do {MaxTextLength} znakova: koristi se \"{DefaultText}\".");
 				Text = DefaultText;
