@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Flatsoft.Common;
@@ -90,6 +93,178 @@ namespace TopPos.Kiosk.UI.Tests
 			AssertShown(window, "StartPage.RecipientPickUpPackage", "FullScreen");
 		}
 
+		/// <summary>
+		/// Čuvar ekrana prekriva ceo kiosk; prvi dodir (na dugme ispod) ga samo gasi, a sledeći radi kao inače. Van početnog
+		/// ekrana se ne pali.
+		/// </summary>
+		[AvaloniaFact]
+		public void Screen_saver_covers_kiosk_and_first_touch_only_hides_it()
+		{
+			var time = new ManualTime();
+			using var bindingErrors = new BindingErrors();
+			using var kiosk = new Kiosk("Posta", new ScreenSaverViewModel(new ScreenSaverConfiguration(), null, time));
+			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = 1280, Height = 800 });
+			var screenSaver = kiosk.ScreenSaver!;
+			var overlay = FindByAutomationId(window, "ScreenSaver")!;
+			Assert.False(overlay.IsVisible);
+
+			ShowScreenSaver(screenSaver, time);
+			Assert.True(overlay.IsEffectivelyVisible);
+			Assert.Equal(window.ClientSize, overlay.Bounds.Size);
+			AssertShown(window, "ScreenSaver.Text", "čuvar ekrana");
+
+			var center = PickUpButtonCenter(window);
+			Tap(window, center);
+			Pump(TimeSpan.FromMilliseconds(500));	// dugme kreće posle odziva (200 ms)
+			Assert.False(screenSaver.IsShown);
+			Assert.False(overlay.IsVisible);
+			Assert.IsType<StartViewModel>(kiosk.ViewModel.CurrentPage);
+
+			Tap(window, center);
+			WaitUntilLeftStart(kiosk, "drugi dodir nije otvorio unos šifre");
+
+			time.Advance(TimeSpan.FromSeconds(ScreenSaverConfiguration.DefaultIdleTimeInSeconds * 2));
+			screenSaver.Tick();
+			Dispatcher.UIThread.RunJobs();
+			Assert.False(screenSaver.IsShown, $"čuvar se upalio na {kiosk.ViewModel.CurrentPageName}");
+			Assert.Empty(bindingErrors.Messages);
+		}
+
+		/// <summary>
+		/// Drugi prst koji dodirne dugme dok prvi (koji je ugasio čuvar) još dodiruje ekran je deo istog gesta buđenja: ni on ne
+		/// stiže do kiosk-a. Posle otpuštanja svih prstiju dodir radi kao inače.
+		/// </summary>
+		[AvaloniaFact]
+		public void Second_finger_of_wake_gesture_does_not_reach_kiosk()
+		{
+			var time = new ManualTime();
+			using var kiosk = new Kiosk("Posta", new ScreenSaverViewModel(new ScreenSaverConfiguration(), null, time));
+			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = 1280, Height = 800 });
+			var screenSaver = kiosk.ScreenSaver!;
+			ShowScreenSaver(screenSaver, time);
+			var center = PickUpButtonCenter(window);
+			var empty = new Point(4, window.ClientSize.Height / 2);
+
+			var first = window.TouchBegin(empty);
+			Dispatcher.UIThread.RunJobs();
+			Assert.False(screenSaver.IsShown);
+			Tap(window, center);
+			window.TouchEnd(first, empty);
+			Pump(TimeSpan.FromMilliseconds(500));
+			Assert.IsType<StartViewModel>(kiosk.ViewModel.CurrentPage);
+
+			Tap(window, center);
+			WaitUntilLeftStart(kiosk, "dodir posle gesta buđenja nije otvorio unos šifre");
+		}
+
+		private static Point PickUpButtonCenter(Window window)
+		{
+			var button = FindByAutomationId(window, "StartPage.RecipientPickUpPackage")!;
+			return button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+		}
+
+		private static void Tap(Window window, Point point)
+		{
+			var touch = window.TouchBegin(point);
+			Dispatcher.UIThread.RunJobs();
+			window.TouchEnd(touch, point);
+			Dispatcher.UIThread.RunJobs();
+		}
+
+		private static void WaitUntilLeftStart(Kiosk kiosk, string message)
+		{
+			var elapsed = Stopwatch.StartNew();
+			while (kiosk.ViewModel.CurrentPage is StartViewModel) {
+				Assert.True(elapsed.Elapsed < __startTimeout, message);
+				Pump(TimeSpan.FromMilliseconds(10));
+			}
+		}
+
+		/// <summary>Kontroler nije dostupan pri startu: kiosk ostaje u Idle sa porukom o kvaru, a čuvar je i tada prekriva.</summary>
+		[AvaloniaFact]
+		public void Screen_saver_covers_out_of_order_message()
+		{
+			var time = new ManualTime();
+			using var kiosk = new Kiosk("Posta", new ScreenSaverViewModel(new ScreenSaverConfiguration(), null, time), new UnavailableController());
+			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = 1280, Height = 800 },
+									  viewModel => viewModel.IsLockerOperational == false && viewModel.ShowMessage);
+
+			ShowScreenSaver(kiosk.ScreenSaver!, time);
+			Assert.True(FindByAutomationId(window, "ScreenSaver")!.IsEffectivelyVisible);
+		}
+
+		/// <summary>Nepodešen paketomat (poruka bez kiosk-a, može danima): čuvar je uvek dozvoljen.</summary>
+		[AvaloniaFact]
+		public void Screen_saver_covers_waiting_for_configuration_message()
+		{
+			var time = new ManualTime();
+			// Dug red je širi od uskog uspravnog ekrana (600 px): prelama se i ceo ostaje na ekranu.
+			var settings = new ScreenSaverConfiguration {
+				TextColor = "Orange",
+				Text = "Dodirnite ekran da biste preuzeli ili ostavili paket\nTouch the screen to pick up or drop off a parcel"
+			};
+			var screenSaver = new ScreenSaverViewModel(settings, null, time);
+			var window = new MainWindow { Width = 600, Height = 1024 };
+			window.Show();
+			try {
+				window.ShowStartupMessage("Paketomat još nije podešen: čeka se konfiguracija.");
+				window.AttachScreenSaver(screenSaver);
+				screenSaver.SetAllowed(true);
+
+				ShowScreenSaver(screenSaver, time);
+				Assert.True(FindByAutomationId(window, "ScreenSaver")!.IsEffectivelyVisible);
+				var text = (TextBlock) FindByAutomationId(window, "ScreenSaver.Text")!;
+				Assert.Equal(Colors.Orange, ((ISolidColorBrush) text.Foreground!).Color);
+				for (int move = 0; move < 5; move++) {
+					var topLeft = text.TranslatePoint(new Point(0, 0), window)!.Value;
+					Assert.True(topLeft.X >= 0 && topLeft.Y >= 0 && topLeft.X + text.Bounds.Width <= 600.5 && topLeft.Y + text.Bounds.Height <= 1024.5,
+								$"tekst čuvara ({topLeft}, {text.Bounds.Size}) izlazi iz prozora");
+					Assert.True(text.TextLayout.Width <= text.Bounds.Width + 1, $"tekst čuvara je odsečen: {text.TextLayout.Width:0} > {text.Bounds.Width:0}");
+					time.Advance(TimeSpan.FromSeconds(ScreenSaverConfiguration.DefaultMoveIntervalInSeconds));
+					screenSaver.Tick();
+					Dispatcher.UIThread.RunJobs();
+				}
+
+				window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+				Dispatcher.UIThread.RunJobs();
+				Assert.False(screenSaver.IsShown);
+			}
+			finally {
+				window.Close();
+			}
+		}
+
+		private static void ShowScreenSaver(ScreenSaverViewModel screenSaver, ManualTime time)
+		{
+			time.Advance(TimeSpan.FromSeconds(ScreenSaverConfiguration.DefaultIdleTimeInSeconds));
+			screenSaver.Tick();
+			Dispatcher.UIThread.RunJobs();
+			Assert.True(screenSaver.IsShown, "čuvar ekrana se nije upalio posle roka");
+		}
+
+		// UI nit obrađuje poruke dok traje (pozadinski poslovi kiosk-a nastavljaju preko nje).
+		private static void Pump(TimeSpan duration)
+		{
+			var elapsed = Stopwatch.StartNew();
+			do {
+				Dispatcher.UIThread.RunJobs();
+				Thread.Sleep(10);
+			} while (elapsed.Elapsed < duration);
+			Dispatcher.UIThread.RunJobs();
+		}
+
+		/// <summary>Vreme koje se pomera samo iz testa.</summary>
+		private sealed class ManualTime : TimeProvider
+		{
+			private long _ticks = TimeSpan.TicksPerDay;
+
+			public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+			public override long GetTimestamp() => _ticks;
+
+			public void Advance(TimeSpan time) => _ticks += time.Ticks;
+		}
+
 		/// <summary>Kontrola postoji, vidi se i ima veličinu (omotač stranice postoji i kad je sadržaj skriven).</summary>
 		private static void AssertShown(Window window, string automationId, string context)
 		{
@@ -128,12 +303,15 @@ namespace TopPos.Kiosk.UI.Tests
 			private readonly TopPosServiceClient _serviceClient;
 			private MainWindow? _window;
 
-			public Kiosk(string brand)
+			/// <param name="screenSaver">Čuvar ekrana (kao u <c>KioskHost</c>-u); bez njega ga nema.</param>
+			/// <param name="controller">Kontroler brava; podrazumevano sva vrata zatvorena (paketomat u funkciji).</param>
+			public Kiosk(string brand, ScreenSaverViewModel? screenSaver = null, ILockControllerClient? controller = null)
 			{
+				ScreenSaver = screenSaver;
 				// Jezgro javlja promene i sa pozadinskih niti (kao u radu, App.OnFrameworkInitializationCompleted).
 				UiThread.Dispatcher = new AvaloniaUiDispatcher();
 				try {
-					(_serviceClient, ViewModel) = Create(brand);
+					(_serviceClient, ViewModel) = Create(brand, controller ?? new ClosedDoorsController());
 				}
 				catch {
 					UiThread.Dispatcher = _previousDispatcher;
@@ -149,9 +327,11 @@ namespace TopPos.Kiosk.UI.Tests
 
 			public MainWindowViewModel ViewModel { get; }
 
+			public ScreenSaverViewModel? ScreenSaver { get; }
+
 			public bool PageChangedOffUiThread { get; private set; }
 
-			private (TopPosServiceClient, MainWindowViewModel) Create(string brand)
+			private (TopPosServiceClient, MainWindowViewModel) Create(string brand, ILockControllerClient controller)
 			{
 				BrandTheme.Apply(Path.Combine(AppContext.BaseDirectory, "Brands", brand), App.Current!.Resources);
 				var languages = new LanguageManager(null);
@@ -162,7 +342,7 @@ namespace TopPos.Kiosk.UI.Tests
 				var statusSource = new KioskStatusSource(LockerId, null);
 				var serviceClient = new TopPosServiceClient(configuration.TopPosService, LockerId, null, CancellationToken.None);
 				var viewModel = new MainWindowViewModel(configuration,
-														new ClosedDoorsController(),
+														controller,
 														new BarcodeScannerClient(configuration.BarcodeScanner, null, CancellationToken.None),
 														serviceClient,
 														posClient: null,
@@ -173,19 +353,27 @@ namespace TopPos.Kiosk.UI.Tests
 														new SilentAudioPlayer(),
 														App.FindLanguageImage,
 														applicationContext: null,
-														NullLogger.Instance);	// redovi potvrda traže logger
+														NullLogger.Instance,	// redovi potvrda traže logger
+														ScreenSaver);
 				return (serviceClient, viewModel);
 			}
 
-			/// <summary>Kao <c>KioskHost</c>: prikazan prozor dobija ViewModel i veličinu; vraća ga kad je početna stranica prikazana.</summary>
-			public MainWindow Attach(ScreenResolutionConfiguration? screenResolution)
+			/// <summary>
+			/// Kao <c>KioskHost</c>: prikazan prozor dobija čuvar ekrana, ViewModel i veličinu; vraća ga kad je kiosk spreman
+			/// (<paramref name="ready"/>, podrazumevano: početna stranica je prikazana).
+			/// </summary>
+			public MainWindow Attach(ScreenResolutionConfiguration? screenResolution, Func<MainWindowViewModel, bool>? ready = null)
 			{
+				ready ??= viewModel => viewModel.CurrentPage is StartViewModel;
 				_window = new MainWindow();
 				_window.Show();
+				if (ScreenSaver != null) {
+					_window.AttachScreenSaver(ScreenSaver);
+				}
 				_window.Attach(ViewModel, screenResolution);
 				var elapsed = Stopwatch.StartNew();
-				while (ViewModel.CurrentPage is not StartViewModel) {
-					Assert.True(elapsed.Elapsed < __startTimeout, $"početna stranica nije prikazana za {__startTimeout.TotalSeconds} s (stranica: {ViewModel.CurrentPageName})");
+				while (!ready(ViewModel)) {
+					Assert.True(elapsed.Elapsed < __startTimeout, $"kiosk nije spreman za {__startTimeout.TotalSeconds} s (stranica: {ViewModel.CurrentPageName})");
 					Dispatcher.UIThread.RunJobs();
 					Thread.Sleep(10);
 				}
@@ -244,6 +432,25 @@ namespace TopPos.Kiosk.UI.Tests
 		{
 			public void Play(string audioFileName) { }
 			public void Reset() { }
+		}
+
+		/// <summary>Kontroler ne odgovara (npr. nije povezan): paketomat je van funkcije.</summary>
+		private sealed class UnavailableController : ILockControllerClient
+		{
+			public int NumberOfDoorsPerController => 16;
+			public ValueTask<DoorStatusCode[]?> CheckDoorMultiple(int moduleNumber, TimeSpan? sendTimeout, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => ValueTask.FromResult<DoorStatusCode[]?>(null);
+			public ValueTask<DoorStatusCode[]?> CheckDoorMultiple(int moduleNumber, CancellationToken cancellationToken) => CheckDoorMultiple(moduleNumber, null, null, cancellationToken);
+			public ValueTask<DoorStatusCode[]?> CheckDoorMultiple(int moduleNumber, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => CheckDoorMultiple(moduleNumber, null, receiveTimeout, cancellationToken);
+			public ValueTask<DoorStatusCode?> CheckDoorSingle(int doorNumber, CancellationToken cancellationToken) => ValueTask.FromResult<DoorStatusCode?>(null);
+			public ValueTask<DoorStatusCode?> CheckDoorSingle(int doorNumber, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => CheckDoorSingle(doorNumber, cancellationToken);
+			public ValueTask<DoorStatusCode?> CheckDoorSingle(int doorNumber, TimeSpan? sendTimeout, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => CheckDoorSingle(doorNumber, cancellationToken);
+			public ValueTask<DoorStatusCode?> OpenDoorSingle(int doorNumber, CancellationToken cancellationToken) => throw new NotSupportedException();
+			public ValueTask<DoorStatusCode?> OpenDoorSingle(int doorNumber, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => throw new NotSupportedException();
+			public ValueTask<DoorStatusCode?> OpenDoorSingle(int doorNumber, TimeSpan? sendTimeout, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => throw new NotSupportedException();
+			public ValueTask<DoorOpenAttempt> OpenDoorOnce(int doorNumber, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => throw new NotSupportedException();
+			public ValueTask<DoorStatusCode[]?> OpenDoorMultiple(int moduleNumber, CancellationToken cancellationToken) => throw new NotSupportedException();
+			public ValueTask<DoorStatusCode[]?> OpenDoorMultiple(int moduleNumber, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => throw new NotSupportedException();
+			public ValueTask<DoorStatusCode[]?> OpenDoorMultiple(int moduleNumber, TimeSpan? sendTimeout, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => throw new NotSupportedException();
 		}
 
 		/// <summary>Sva vrata zatvorena; otvaranje se u ovim testovima ne poziva.</summary>

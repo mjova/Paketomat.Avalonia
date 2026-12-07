@@ -238,6 +238,11 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       Kiosk3 sa simulatorima 1.12.2026; na pravom hardveru (POS, skener, BU) još nije probano. `--controller-type` (zahtev
       Agenta, odluka korisnika 3.12.2026: model bira operater u portalu): proba samo izabranog modela, upis bez
       `Locker.ControllerType`; Agent poziva `detect.sh --write --json` (komanda `detect-devices`)
+- [x] Čuvar ekrana (odluka korisnika 7.12.2026, umesto ODL-066 — zasebnog programa sa `swayidle` i servisom
+      `toppos-screensaver`): sloj u glavnom prozoru kiosk-a, sekcija `ScreenSaver` u `app-configuration.json`
+      (`doc/deploy-linux.md`). Pali se samo dok je kiosk slobodan (Idle, Start; i kad paketomat nije u funkciji i dok
+      čeka konfiguraciju); gase ga dodir, taster, barkod i promena stanja; prvi dodir ne stiže do kiosk-a. Gašenje ekrana
+      nije planirano. Na VM-u .63 još nije probano (dodir, CPU)
 - [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps

@@ -249,6 +249,34 @@ Na šta paziti:
   ili ponoviti sa `--range`.
 - Posle detekcije BU prima novu vezu tek posle ~1,5 s (kiosk se ionako pokreće kasnije).
 
+## Čuvar ekrana
+
+Pod cage-om sistemskog čuvara ekrana nema, pa ga crta kiosk: crna površina preko celog ekrana sa tekstom koji na
+svakih nekoliko sekundi skoči na novo mesto. Podešava se u `app-configuration.json` (Agent ga šalje kao i ostatak
+config-a; važi posle restarta kiosk-a). Sekcija nije obavezna; bez nje važe vrednosti iz primera:
+
+```json
+"ScreenSaver": {
+  "Enabled": true,
+  "IdleTimeInSeconds": 180,
+  "Text": "Dodirni ekran",
+  "TextColor": "White",
+  "MoveIntervalInSeconds": 10
+}
+```
+
+- `IdleTimeInSeconds` (30–3600): koliko dugo nema aktivnosti pre paljenja.
+- `Text` (do 200 znakova): `\n` je novi red, npr. `"Dodirni ekran\nTouch the screen"`.
+- `TextColor`: ime boje (`White`, `Orange`, `Yellow`…) ili `#RRGGBB`; pozadina je uvek crna.
+- `MoveIntervalInSeconds` (2–60): na koliko sekundi tekst menja mesto.
+- Neispravna vrednost se zamenjuje podrazumevanom, uz upozorenje u logu; čuvar se zbog nje ne gasi. Pri startu log
+  beleži podešavanja (`Čuvar ekrana: …`).
+
+Pali se samo dok je kiosk slobodan: početni ekran, poruka „nije u funkciji“ i „čeka se konfiguracija“. Ne pali se u
+toku korisnika (plaćanje, otvorena vrata), u servisnoj sesiji ni dok je otvoren status uređaja. Gase ga dodir, taster,
+skeniran barkod i svaka promena stanja (i zahtev Agenta). Prvi dodir samo gasi čuvar i ne pritisne dugme ispod;
+barkod se posle gašenja obrađuje kao i inače.
+
 ## Kiosk ili desktop pri boot-u
 
 ```

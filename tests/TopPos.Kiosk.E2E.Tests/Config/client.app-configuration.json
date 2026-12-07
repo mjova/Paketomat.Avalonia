@@ -91,6 +91,9 @@
     "DeactivationCode": "E2E-ALARM-1",
     "DeactivationCodeWithLocker": "E2E-ALARM-2"
   },
+  "ScreenSaver": {
+    "Enabled": false
+  },
   "ScreenResolution": {
     "Width": 1280,
     "Height": 800

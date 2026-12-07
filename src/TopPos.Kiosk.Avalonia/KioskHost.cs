@@ -12,6 +12,7 @@ using Serilog.Extensions.Logging;
 using Serilog.Formatting.Compact;
 using TopPos.Kiosk.AgentCommunication;
 using TopPos.Kiosk.Logging;
+using TopPos.Kiosk.UI.Views;
 using TopPos.Kiosk.ViewModels;
 using TopPos.Kiosk.Workflow;
 using TopPos.LockController;
@@ -268,8 +269,11 @@ namespace TopPos.Kiosk.UI
 
 			// Prikaz: tema brenda i ViewModel na UI niti (posle await-a smo na njoj — StartAsync je pozvan sa UI niti).
 			BrandTheme.Apply(brandDirectory, App.Current!.Resources);
+			var screenSaver = CreateScreenSaver(appConfiguration.ScreenSaver, microsoftLogger);
 			_viewModel = new MainWindowViewModel(appConfiguration, lockClient, barcodeScannerClient, serviceClient, posClient, penPosClient,
-												 langManager, statusSource, coordinator, audioPlayer, App.FindLanguageImage, appContext, microsoftLogger);
+												 langManager, statusSource, coordinator, audioPlayer, App.FindLanguageImage, appContext, microsoftLogger,
+												 screenSaver);
+			window.AttachScreenSaver(screenSaver);
 			window.Attach(_viewModel, appConfiguration.ScreenResolution);
 			microsoftLogger.LogInformation("Pokretanje: tema i prikaz (UI nit) {Milliseconds} ms", startupStep.ElapsedMilliseconds);
 			startupStep.Restart();
@@ -562,6 +566,10 @@ namespace TopPos.Kiosk.UI
 			Log.Warning("Konfiguracija nije spremna ({Reason}): nepodešen paketomat. Kiosk ne pokreće uređaje, server ni kanal ka Agentu i čeka promenu konfiguracije; tada izlazi, a servis ga ponovo pokreće.",
 						reason);
 			window.ShowStartupMessage("Paketomat još nije podešen: čeka se konfiguracija.");
+			// Poruka može da stoji danima (pre portala): čuvar ekrana sa podrazumevanim podešavanjima, uvek dozvoljen.
+			var screenSaver = CreateScreenSaver(new ScreenSaverConfiguration(), new SerilogLoggerFactory(Log.Logger).CreateLogger(string.Empty));
+			screenSaver.SetAllowed(true);
+			window.AttachScreenSaver(screenSaver);
 			_startupCompleted = true;
 			_ = WatchConfigurationAsync(configPath, initialFingerprint);
 		}
@@ -585,6 +593,20 @@ namespace TopPos.Kiosk.UI
 					return;
 				}
 			}
+		}
+
+		/// <summary>
+		/// v4: čuvar ekrana iz sekcije <c>ScreenSaver</c>; neispravne vrednosti zamenjuju podrazumevane (upozorenje u log), a
+		/// podešavanja idu u log jednom, pri startu.
+		/// </summary>
+		private static ScreenSaverViewModel CreateScreenSaver(ScreenSaverConfiguration settings, ILogger logger)
+		{
+			foreach (var warning in settings.Normalize(ScreenSaverView.IsValidColor)) {
+				logger.LogWarning("Konfiguracija: {Warning}", warning);
+			}
+			logger.LogInformation("Čuvar ekrana: uključen={Enabled}, posle {Idle} s bez aktivnosti, tekst se pomera na {Move} s, boja {Color}, tekst \"{Text}\".",
+								  settings.Enabled, settings.IdleTimeInSeconds, settings.MoveIntervalInSeconds, settings.TextColor, settings.Text);
+			return new ScreenSaverViewModel(settings, logger);
 		}
 
 		private const string UnreadableConfiguration = "?";

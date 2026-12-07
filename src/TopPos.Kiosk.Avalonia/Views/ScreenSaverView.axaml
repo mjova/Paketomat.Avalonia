@@ -1,0 +1,23 @@
+<!--
+v4: čuvar ekrana (v2: sistemski 3D Text na Windows-u). Crna površina preko celog prozora, iznad kiosk-a, poruka i statusa
+uređaja; tekst skače na novo mesto (ScreenSaverViewModel.TextX/TextY), bez stalne animacije. Dodir i tastere hvata glavni
+prozor (MainWindow), da prvi dodir ne stigne do kiosk-a.
+-->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TopPos.Kiosk.ViewModels"
+             x:Class="TopPos.Kiosk.UI.Views.ScreenSaverView"
+             AutomationProperties.AutomationId="ScreenSaver"
+             x:DataType="vm:ScreenSaverViewModel"
+             IsVisible="{Binding IsShown, FallbackValue=False}"
+             Background="Black">
+	<Canvas x:Name="Area" ClipToBounds="True">
+		<TextBlock x:Name="Label"
+				   AutomationProperties.AutomationId="ScreenSaver.Text"
+				   Text="{Binding Text}"
+				   FontSize="64"
+				   FontWeight="SemiBold"
+				   TextAlignment="Center"
+				   TextWrapping="Wrap"/>
+	</Canvas>
+</UserControl>

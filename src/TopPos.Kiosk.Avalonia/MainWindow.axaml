@@ -153,5 +153,8 @@ v2 MainWindow*Layout.xaml + Steps.xaml), izbor po veličini prozora (LayoutConte
 
 		<!-- Status uređaja (dug pritisak na Home; v2 DeviceStatusWindow): van panela kioska, da ga ne ugasi paketomat van funkcije. -->
 		<ContentControl Content="{Binding DeviceStatus}"/>
+
+		<!-- Čuvar ekrana (AttachScreenSaver): iznad svega, i kad kiosk čeka konfiguraciju; ViewModel dobija posebno. -->
+		<views:ScreenSaverView x:Name="ScreenSaver" DataContext="{x:Null}"/>
 	</Panel>
 </Window>

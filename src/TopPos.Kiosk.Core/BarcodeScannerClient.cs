@@ -117,6 +117,9 @@ namespace TopPos.Kiosk
 
 		public Func<string, ValueTask>? OnBarcodeSent { get; set; }
 
+		/// <summary>v4: svaki primljen barkod, i kad ga trenutni ekran ne prima (aktivnost za čuvar ekrana); nit skenera.</summary>
+		public Action? OnBarcodeReceived { get; set; }
+
 		/// <summary>
 		/// v4: zatvara port (kiosk drži skener do kraja procesa i ne zove ga; detekcija uređaja proba više brzina na istom portu).
 		/// </summary>
@@ -210,6 +213,7 @@ namespace TopPos.Kiosk
 			// v4: maskiran — skener ne zna da li je to kartica kurira ili servisni kod; šifru primaoca i barkod paketa u celini
 			// beleže tokovi koji ih obrađuju.
 			_logger?.LogInformation($"{nameof(BarcodeScannerClient)}[{_serialClient.Port}]: skenirani barkod: '{LogMask.Credential(barcode)}'");
+			this.OnBarcodeReceived?.Invoke();
 			Func<string, ValueTask<bool>>? processBarcode = null;
 			lock (_lock) {
 				processBarcode = _processBarcode;

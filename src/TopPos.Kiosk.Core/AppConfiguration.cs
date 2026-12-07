@@ -29,6 +29,8 @@ namespace TopPos.Kiosk
 
 		public AgentCommunicationConfiguration AgentCommunication { get; set; } = default!;
 
+		public ScreenSaverConfiguration ScreenSaver { get; set; } = default!;
+
 		public ScreenResolutionConfiguration? ScreenResolution { get; set; } = null;
 
 		/// <summary>
@@ -38,7 +40,7 @@ namespace TopPos.Kiosk
 		/// BarcodeScanner) — ako nedostaju, baca izuzetak sa jasnom porukom. Pogrešna podrazumevana
 		/// vrednost ovde (npr. tuđi LockerId ili COM port) je opasna, pa se NE izmišlja.</item>
 		/// <item><b>Opcione sekcije sa isključivo konstantnim sadržajem</b> (LockerStatusUpdater,
-		/// PaymentConfirmationSender, ServerConfirmationSender, PenPosService, Alarm, AgentCommunication, PosTerminal.Logging,
+		/// PaymentConfirmationSender, ServerConfirmationSender, PenPosService, Alarm, AgentCommunication, ScreenSaver, PosTerminal.Logging,
 		/// PosTerminal.ProtocolV1) — ako
 		/// nedostaju ili su <c>null</c> (starije konfiguracije ih nemaju), popunjavaju se podrazumevanim vrednostima.</item>
 		/// <item><b>PosTerminal.InputV2.AmountCurrency</b> — šifra valute zavisi od tržišta, pa se ne izmišlja: kad je
@@ -77,6 +79,8 @@ namespace TopPos.Kiosk
 			// Podrazumevano isključeno. Vrednosti uključene sekcije se proveravaju posle loggera (GetValidationErrors) i ne
 			// obaraju start — neispravna sekcija samo ne pokreće kanal ka Agentu.
 			if (AgentCommunication is null) { AgentCommunication = new(); defaulted.Add(nameof(AgentCommunication)); }
+			// v4: čuvar ekrana je podrazumevano uključen; neispravne vrednosti zamenjuje ScreenSaverConfiguration.Normalize.
+			if (ScreenSaver is null) { ScreenSaver = new(); defaulted.Add(nameof(ScreenSaver)); }
 			// POS podsekcije čita PosClient bez provere; podrazumevano: ECR logovanje isključeno, bez poruke 13.
 			if (PosTerminal.Logging is null) { PosTerminal.Logging = new(); defaulted.Add($"{nameof(PosTerminal)}.{nameof(PosTerminalConfiguration.Logging)}"); }
 			if (PosTerminal.ProtocolV1 is null) { PosTerminal.ProtocolV1 = new(); defaulted.Add($"{nameof(PosTerminal)}.{nameof(PosTerminalConfiguration.ProtocolV1)}"); }

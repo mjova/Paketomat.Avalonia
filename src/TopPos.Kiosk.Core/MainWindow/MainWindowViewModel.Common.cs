@@ -40,6 +40,10 @@ namespace TopPos.Kiosk.ViewModels
 		private readonly Func<string?, object?> _languageImageFinder;
 		private readonly ApplicationContext? _applicationContext;
 		private CancellationTokenSource? _ctsCheckDeviceStatus;
+		private readonly ScreenSaverViewModel? _screenSaver;
+		// Kiosk je slobodan (Idle ili Start) — čuvar ekrana sme da se upali. Idle ostaje i kad kontroler nije dostupan pri startu
+		// (paketomat van funkcije), pa i tada; menja se iz OnTransitioned.
+		private volatile bool _isScreenSaverState = true;
 
 		private readonly WorkflowContext _workflowContext;
 		private readonly WorkflowMachine _workflowMachine;
@@ -63,6 +67,7 @@ namespace TopPos.Kiosk.ViewModels
 		/// <param name="audioPlayer">v4: zvuk iz platformskog sloja (v2 ga je pravio ovde, WPF MediaPlayer).</param>
 		/// <param name="languageImageFinder">v4: slika zastave jezika po <see cref="LanguageData.ImageResourceName"/>, iz prikaza.</param>
 		/// <param name="applicationContext">v4: verzija i git hash za status uređaja (v2: <c>App.ApplicationContext</c>).</param>
+		/// <param name="screenSaver">v4: čuvar ekrana; ovde se javljaju aktivnost (stanje toka, barkod) i kad sme da se upali.</param>
 		public MainWindowViewModel(AppConfiguration configuration,
 									ILockControllerClient lockControllerClient,
 									BarcodeScannerClient barcodeScannerClient,
@@ -75,9 +80,11 @@ namespace TopPos.Kiosk.ViewModels
 									IAudioPlayer audioPlayer,
 									Func<string?, object?> languageImageFinder,
 									ApplicationContext? applicationContext,
-									ILogger? logger)
+									ILogger? logger,
+									ScreenSaverViewModel? screenSaver = null)
 			: base(langManager, logger)
 		{
+			_screenSaver = screenSaver;
 			_audioPlayer = audioPlayer;
 			_languageImageFinder = languageImageFinder;
 			_applicationContext = applicationContext;
@@ -230,12 +237,18 @@ namespace TopPos.Kiosk.ViewModels
 				UIThreadSwitcher.RunOnUiThread(() => this.IsBarcodeScannerOutOfOrder = false);
 				return ValueTask.CompletedTask;
 			};
+			// Skeniran barkod gasi čuvar ekrana (skener nije dodir ekrana); barkod se obrađuje kao i inače.
+			if (_screenSaver != null) {
+				_barcodeScannerClient.OnBarcodeReceived = _screenSaver.NotifyActivity;
+			}
 
 			this.IsLockerOperational = null;    // Always force initial UI update
 
 			// MORA pre _doorWatcher.Resume(): doorWatcher može pozvati OnLockerStatusChanged
 			// koji okida Reset trigger; OnEntry handler za Start mora biti registrovan pre toga.
 			WireWorkflowMachine();
+			// Početno stanje je Idle: čuvar sme da se upali i ako kontroler nije dostupan, pa prvog Start-a nema.
+			UpdateScreenSaver();
 
 			// Now's OK to start the door watcher — radi dok kiosk nema vlasnika (i u Idle: daje početni status i prvi Start)
 			_coordinator.OwnerChanged += SyncDoorWatcherWithOwner;
@@ -511,6 +524,11 @@ namespace TopPos.Kiosk.ViewModels
 			_workflowMachine.OnTransitioned(destination => IsHomeButtonEnabled = !WorkflowMachine.IsHomeDisabled(destination));
 			_workflowMachine.OnTransitioned(destination => IsPageChromeVisible = !WorkflowMachine.IsFullScreen(destination));
 			_workflowMachine.OnTransitioned(destination => OnRemoteServiceShown(destination == WorkflowState.RemoteService));
+			// Svaka promena stanja (i zahtev Agenta) je aktivnost za čuvar ekrana; pali se samo dok je kiosk slobodan.
+			_workflowMachine.OnTransitioned(destination => {
+				_isScreenSaverState = destination is WorkflowState.Idle or WorkflowState.Start;
+				UpdateScreenSaver();
+			});
 
 			// Status za spoljni servis (status.lock i pipe ka Agentu): Start/Idle = slobodno, svako drugo stanje = zauzeto
 			// (WorkflowStatusRules). Početno slobodno stanje (Idle) je već upisao App.OnStartup (StatusSemaphore.InitializeSession),
@@ -786,7 +804,27 @@ namespace TopPos.Kiosk.ViewModels
 		/// </summary>
 		public bool IsDeviceStatusActive {
 			get => _isDeviceStatusActive;
-			private set => SetProperty(ref _isDeviceStatusActive, value);
+			private set {
+				if (SetProperty(ref _isDeviceStatusActive, value)) {
+					UpdateScreenSaver();
+				}
+			}
+		}
+
+		/// <summary>
+		/// Aktivnost za čuvar ekrana i da li sme da se upali: kiosk je slobodan (Idle, Start) i status uređaja nije otvoren
+		/// (serviser je tu; sloj čuvara je iznad njega). Uslov se čita tek na UI niti: poziv sa pozadinske niti (tranzicija)
+		/// koji čeka u redu ne sme da primeni stanje zastarelo u međuvremenu (npr. status uređaja otvoren posle njega).
+		/// </summary>
+		private void UpdateScreenSaver()
+		{
+			if (_screenSaver is not { } screenSaver) {
+				return;
+			}
+			UiThread.Raise(() => {
+				screenSaver.SetAllowed(_isScreenSaverState && !_isDeviceStatusActive);
+				screenSaver.NotifyActivity();
+			});
 		}
 
 		/// <summary>Gašenje programa: zatvara otvoren status uređaja i otkazuje njegove provere (v2: WPF zatvara prozor).</summary>

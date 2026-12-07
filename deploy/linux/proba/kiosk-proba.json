@@ -124,5 +124,12 @@
     "Active": false,
     "DeactivationCode": "E2E-ALARM-1",
     "DeactivationCodeWithLocker": "E2E-ALARM-2"
+  },
+  "ScreenSaver": {
+    "Enabled": true,
+    "IdleTimeInSeconds": 180,
+    "Text": "Dodirni ekran",
+    "TextColor": "White",
+    "MoveIntervalInSeconds": 10
   }
 }

@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using TopPos.Kiosk;
 using TopPos.Kiosk.UI.Controls;
 using TopPos.Kiosk.ViewModels;
@@ -14,6 +16,81 @@ namespace TopPos.Kiosk.UI
 			InitializeComponent();
 			// Zvuk klika na svako dugme (v2: WPF Button.ClickEvent handler na glavnom prozoru).
 			AddHandler(Button.ClickEvent, (_, _) => (DataContext as MainWindowViewModel)?.OnButtonPressed(), RoutingStrategies.Bubble, handledEventsToo: true);
+			// Čuvar ekrana: dodir i taster pre kiosk-a (tunnel), i kad ih kiosk već obradi.
+			AddHandler(PointerPressedEvent, OnPreviewPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+			AddHandler(PointerReleasedEvent, OnPreviewPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+			AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+		}
+
+		private ScreenSaverViewModel? _screenSaver;
+		private DispatcherTimer? _screenSaverTimer;
+		// Gest buđenja: pokazivači pritisnuti dok je čuvar bio prikazan, ili dok gest traje (drugi prst dok prvi još dodiruje
+		// ekran) — guta se i njihovo otpuštanje (dugmad reaguju na otpuštanje). Gest traje dok bar jedan nije otpušten, najviše
+		// __wakeGestureLimit: otpuštanje koje ne stigne (izgubljen pokazivač) ne sme trajno da guta dodire.
+		private readonly HashSet<int> _screenSaverPointers = [];
+		private long _wakeGestureStart;
+		private const long __wakeGestureLimitMs = 2000;
+
+		/// <summary>
+		/// Čuvar ekrana: sloj na vrhu prozora i otkucaj svake sekunde. Poziva se i dok kiosk čeka konfiguraciju (tada je uvek
+		/// dozvoljen); inače kad je dozvoljen odlučuje <see cref="MainWindowViewModel"/>.
+		/// </summary>
+		public void AttachScreenSaver(ScreenSaverViewModel screenSaver)
+		{
+			_screenSaver = screenSaver;
+			ScreenSaver.DataContext = screenSaver;
+			_screenSaverTimer?.Stop();
+			_screenSaverTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => screenSaver.Tick());
+			_screenSaverTimer.Start();
+		}
+
+		protected override void OnClosed(EventArgs e)
+		{
+			_screenSaverTimer?.Stop();
+			base.OnClosed(e);
+		}
+
+		// Prvi dodir dok je čuvar prikazan ga samo gasi: ni pritisak ni otpuštanje ne stižu do kiosk-a, kao ni drugi prst istog
+		// gesta.
+		private void OnPreviewPointerPressed(object? sender, PointerPressedEventArgs e)
+		{
+			if (_screenSaver == null) {
+				return;
+			}
+			long now = Environment.TickCount64;
+			bool inWakeGesture = _screenSaverPointers.Count > 0 && now - _wakeGestureStart < __wakeGestureLimitMs;
+			if (!inWakeGesture) {
+				_screenSaverPointers.Clear();
+			}
+			if (_screenSaver.IsShown) {
+				if (!inWakeGesture) {
+					_wakeGestureStart = now;
+				}
+				inWakeGesture = true;
+			}
+			if (inWakeGesture) {
+				e.Handled = true;
+				_screenSaverPointers.Add(e.Pointer.Id);
+			}
+			_screenSaver.NotifyActivity();
+		}
+
+		private void OnPreviewPointerReleased(object? sender, PointerReleasedEventArgs e)
+		{
+			if (_screenSaverPointers.Remove(e.Pointer.Id)) {
+				e.Handled = true;
+			}
+		}
+
+		private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
+		{
+			if (_screenSaver == null) {
+				return;
+			}
+			if (_screenSaver.IsShown) {
+				e.Handled = true;
+			}
+			_screenSaver.NotifyActivity();
 		}
 
 		/// <summary>Layout po veličini prozora (v2 <c>OnRenderSizeChanged</c>); nasleđuju ga glavni prozor i stranice.</summary>
