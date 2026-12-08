@@ -90,7 +90,7 @@ namespace TopPos.DeviceDiscovery
 				Validate(device, report.ControllerType);
 				found[role] = device;
 			}
-			SkipPortCollisions(root, found, update);
+			SkipPortCollisions(root, found, update, keepsControllerType: report.ControllerType != null);
 
 			foreach (var (role, device) in found) {
 				switch (role) {
@@ -179,13 +179,24 @@ namespace TopPos.DeviceDiscovery
 		/// Nađen uređaj ne sme da dobije port koji posle upisa ima i druga uloga (zadržana vrednost iz konfiguracije: skener se
 		/// pri pokretanju otvara pre POS-a i zauzeo bi ga). Poređenje po stvarnom uređaju (by-id link i ttyUSB0 su isti port).
 		/// </summary>
-		private static void SkipPortCollisions(JsonObject root, Dictionary<DeviceRole, DetectedDevice> found, ConfigurationUpdate update)
+		private static void SkipPortCollisions(JsonObject root, Dictionary<DeviceRole, DetectedDevice> found, ConfigurationUpdate update, bool keepsControllerType)
 		{
 			var ports = new Dictionary<DeviceRole, string>();
+			var kept = new HashSet<DeviceRole>();	// port ostaje iz konfiguracije: sam se ne upisuje, ali ga drugi ne smeju dobiti
+			// Port kontrolera po konfiguraciji posle upisa: uz izabran model (--controller-type) tip se ne upisuje, pa važi tip iz
+			// konfiguracije — serijski tip zadržava i svoj port kad je nađen mrežni kontroler.
+			string? configuredType = Text(root["Locker"]?["ControllerType"]);
+			bool configuredSerial = configuredType is LockControllerTypes.Serial or LockControllerTypes.SerialDailyExpress;
 			foreach (var role in DetectionReport.Roles) {
 				if (found.TryGetValue(role, out var device)) {
-					if (!(role == DeviceRole.LockController && IsNetworkController(device.Type))) {
-						ports[role] = device.Device ?? device.Location;
+					bool networkDevice = role == DeviceRole.LockController && IsNetworkController(device.Type);
+					bool serialAfterWrite = role != DeviceRole.LockController || (keepsControllerType ? configuredSerial : !networkDevice);
+					string? port = networkDevice ? Text(root["Locker"]?["ComPort"]?["PortName"]) : device.Device ?? device.Location;
+					if (serialAfterWrite && !string.IsNullOrWhiteSpace(port)) {
+						ports[role] = port;
+						if (networkDevice) {
+							kept.Add(role);
+						}
 					}
 					continue;
 				}
@@ -201,7 +212,7 @@ namespace TopPos.DeviceDiscovery
 				}
 			}
 			foreach (var role in found.Keys.ToList()) {
-				if (!ports.TryGetValue(role, out string? port)) {
+				if (kept.Contains(role) || !ports.TryGetValue(role, out string? port)) {
 					continue;
 				}
 				var other = ports.FirstOrDefault(p => p.Key != role && SameDevice(p.Value, port));

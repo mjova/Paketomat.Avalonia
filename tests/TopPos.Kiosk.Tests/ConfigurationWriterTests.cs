@@ -149,6 +149,75 @@ namespace TopPos.Kiosk.Tests
 			Assert.Contains(update.Notes, note => note.Contains("Locker.ControllerType je NCU24L, a detekcija je tražila Serial"));
 		}
 
+		/// <summary>
+		/// Izabran mrežni model uz serijski tip u konfiguraciji (tip se ne upisuje, pa kiosk i dalje otvara Locker.ComPort): skener
+		/// nađen na tom portu se ne upisuje, a adresa mrežnog kontrolera da (njegov port je samo zadržan).
+		/// </summary>
+		[Fact]
+		public void Kept_serial_controller_port_is_not_given_to_another_device()
+		{
+			File.WriteAllText(_config, Original.Replace("\"ControllerType\": \"NCU24L\"", "\"ControllerType\": \"Serial\"")
+											   .Replace("\"PortName\": \"\", \"BaudRate\": 115200", "\"PortName\": \"/dev/ttyS0\", \"BaudRate\": 115200"));
+
+			var update = ConfigurationWriter.Apply(_config, Report("NCU24L",
+				new DetectedDevice(DeviceRole.BarcodeScanner, "BarcodeScanner", "/dev/ttyS0", 9600, "/dev/ttyS0", "uart"),
+				new DetectedDevice(DeviceRole.LockController, "NCU24L", "192.168.0.50:4001", null, null, "tcp")), __now);
+
+			var json = JsonNode.Parse(File.ReadAllText(_config))!;
+			Assert.Equal("/dev/serial/by-id/UPISATI-SKENER", (string?) json["BarcodeScanner"]!["ComPort"]!["PortName"]);
+			Assert.Contains(update.Notes, note => note.StartsWith("Barkod skener") && note.Contains("ne upisuje se"));
+			Assert.Equal("Serial", (string?) json["Locker"]!["ControllerType"]);
+			Assert.Equal("/dev/ttyS0", (string?) json["Locker"]!["ComPort"]!["PortName"]);
+			Assert.Equal("192.168.0.50", (string?) json["Locker"]!["TcpController"]!["IpAddress"]);
+		}
+
+		/// <summary>Bez izabranog modela tip se upisuje (mrežni), pa serijski port iz konfiguracije više nije zauzet.</summary>
+		[Fact]
+		public void Serial_port_of_controller_that_becomes_network_is_free()
+		{
+			File.WriteAllText(_config, Original.Replace("\"ControllerType\": \"NCU24L\"", "\"ControllerType\": \"Serial\"")
+											   .Replace("\"PortName\": \"\", \"BaudRate\": 115200", "\"PortName\": \"/dev/ttyS0\", \"BaudRate\": 115200"));
+
+			ConfigurationWriter.Apply(_config, Report(
+				new DetectedDevice(DeviceRole.BarcodeScanner, "BarcodeScanner", "/dev/ttyS0", 9600, "/dev/ttyS0", "uart"),
+				new DetectedDevice(DeviceRole.LockController, "NCU24L", "192.168.0.50:4001", null, null, "tcp")), __now);
+
+			var json = JsonNode.Parse(File.ReadAllText(_config))!;
+			Assert.Equal("NCU24L", (string?) json["Locker"]!["ControllerType"]);
+			Assert.Equal("/dev/ttyS0", (string?) json["BarcodeScanner"]!["ComPort"]!["PortName"]);
+		}
+
+		/// <summary>
+		/// Upis kao root (detect.sh --write) dobija izabran model i od pozivaoca: izveštaj (piše ga toppos) bez njega ili sa
+		/// drugim modelom se ne upisuje — inače bi upis promenio Locker.ControllerType.
+		/// </summary>
+		[Theory]
+		[InlineData(null, "NCU24L")]
+		[InlineData("NCU16L", "NCU24L")]
+		[InlineData("NCU24L", null)]
+		public void Apply_step_refuses_report_for_other_controller_type(string? reportType, string? chosenType)
+		{
+			string reportPath = Path.Combine(_dir, "izvestaj.json");
+			File.WriteAllText(reportPath, Report(reportType, new DetectedDevice(DeviceRole.LockController, "NCU24L", "192.168.0.50:4001", null, null, "tcp")).ToJson());
+			string[] args = chosenType == null
+				? ["--detect-apply", reportPath, "--config", _config]
+				: ["--detect-apply", reportPath, "--config", _config, "--controller-type", chosenType];
+
+			Assert.Equal(DetectionProgram.ExitRefused, DetectionProgram.Run(args));
+			Assert.Equal(Original, File.ReadAllText(_config));
+		}
+
+		[Fact]
+		public void Apply_step_writes_report_for_the_chosen_controller_type()
+		{
+			string reportPath = Path.Combine(_dir, "izvestaj.json");
+			File.WriteAllText(reportPath, Report("NCU24L", new DetectedDevice(DeviceRole.LockController, "NCU24L", "192.168.0.50:4001", null, null, "tcp")).ToJson());
+
+			DetectionProgram.Run(["--detect-apply", reportPath, "--config", _config, "--controller-type", "NCU24L"]);
+
+			Assert.Equal("192.168.0.50", (string?) JsonNode.Parse(File.ReadAllText(_config))!["Locker"]!["TcpController"]!["IpAddress"]);
+		}
+
 		[Theory]
 		[InlineData("SerialDailyExpress", "Serial", "/dev/ttyS0")]			// serijski drugog modela
 		[InlineData("NCU24L", "Serial", "/dev/ttyS0")]						// serijski uz mrežni model
@@ -212,6 +281,9 @@ namespace TopPos.Kiosk.Tests
 			Assert.True(DetectionCommandLine.IsDetection(["--detect-apply", "/tmp/r.json"]));
 			Assert.Throws<ArgumentException>(() => DetectionCommandLine.ParseApply(["--detect-apply"]));
 			Assert.Throws<ArgumentException>(() => DetectionCommandLine.ParseApply(["--detect-apply", "/tmp/r.json", "--serial", "x"]));
+			Assert.Equal(new ApplyRequest("/tmp/r.json", null, false, "NCU16L"),
+						 DetectionCommandLine.ParseApply(["--detect-apply", "/tmp/r.json", "--controller-type", "NCU16L"]));
+			Assert.Throws<ArgumentException>(() => DetectionCommandLine.ParseApply(["--detect-apply", "/tmp/r.json", "--controller-type", "Kerong"]));
 		}
 
 		// ---- vrednosti iz izveštaja (piše ga proces korisnika toppos, upisuje root) ----

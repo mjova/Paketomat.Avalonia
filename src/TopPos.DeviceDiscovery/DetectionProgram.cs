@@ -115,6 +115,12 @@ namespace TopPos.DeviceDiscovery
 				Console.Error.WriteLine($"Konfiguracija {configPath} nije menjana: detekcija nije pročitala nju ({report.ConfigPath ?? "nijednu"}).");
 				return ExitRefused;
 			}
+			// Izabran model daje i pozivalac (detect.sh), ne samo izveštaj: izveštaj bez njega bi dozvolio upis Locker.ControllerType.
+			if (report.ControllerType != request.ControllerType) {
+				Console.Error.WriteLine($"Konfiguracija {configPath} nije menjana: izveštaj je za model kontrolera {report.ControllerType ?? "bilo koji"}, "
+										+ $"a izabran je {request.ControllerType ?? "bilo koji"}.");
+				return ExitRefused;
+			}
 			return WriteConfiguration(configPath, report, output) ? report.ExitCode : ExitRefused;
 		}
 

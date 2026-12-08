@@ -226,6 +226,8 @@ Izlaz: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 de
 prekinuta sa Ctrl+C). Log: `/var/log/toppos-kiosk/detekcija-*.log`.
 
 Šta se proba, redom (port na kome je uređaj nađen se dalje ne proba):
+Korak upisa (root) dobija izabran model i od `detect.sh`, ne samo iz izveštaja, i odbija izveštaj za drugi model.
+Port serijskog kontrolera iz konfiguracije (tip ostaje) se ne daje drugom uređaju ni kad je nađen mrežni kontroler.
 1. **POS terminal** na svim serijskim portovima (9600, 115200): upit broja terminala (ReturnTID), nije plaćanje.
 2. **Barkod skener** (9600, 115200): upit podešavanja.
 3. **Serijski kontroler** (Serial i SerialDailyExpress, 115200, 9600): upit stanja vrata prvog modula (DD).

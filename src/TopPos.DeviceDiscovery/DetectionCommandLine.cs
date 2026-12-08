@@ -35,9 +35,10 @@ namespace TopPos.DeviceDiscovery
 
 	/// <summary>
 	/// Upis izveštaja (<c>--detect-apply</c>, kao root): izveštaj, konfiguracija koju određuje pozivalac (ne izveštaj) i oblik
-	/// izlaza.
+	/// izlaza. <paramref name="ControllerType"/>: model koji je izabrao operater (<c>detect.sh --controller-type</c>) — izveštaj
+	/// mora da nosi isti, jer od njega zavisi da li se <c>Locker.ControllerType</c> menja, a izveštaj piše korisnik <c>toppos</c>.
 	/// </summary>
-	public sealed record ApplyRequest(string ReportPath, string? ConfigPath, bool Json);
+	public sealed record ApplyRequest(string ReportPath, string? ConfigPath, bool Json, string? ControllerType = null);
 
 	/// <summary>Poziv podprocesa: proba i PID detekcije koja ga je pokrenula (podproces radi samo dok ona radi).</summary>
 	public sealed record SerialProbeInvocation(SerialProbeRequest Request, int ParentProcessId);
@@ -76,14 +77,15 @@ namespace TopPos.DeviceDiscovery
 
 		public static bool IsDetection(IReadOnlyList<string> args) => args.Count > 0 && (args[0] == Detect || args[0] == Probe || args[0] == Apply);
 
-		/// <summary><c>--detect-apply &lt;izveštaj.json&gt; [--config &lt;app-configuration.json&gt;] [--json]</c>.</summary>
+		/// <summary><c>--detect-apply &lt;izveštaj.json&gt; [--config &lt;app-configuration.json&gt;] [--json] [--controller-type &lt;tip&gt;]</c>.</summary>
 		public static ApplyRequest ParseApply(IReadOnlyList<string> args)
 		{
 			if (args.Count < 2 || args[0] != Apply || args[1].StartsWith("--", StringComparison.Ordinal)) {
-				throw new ArgumentException($"Očekivano: {Apply} <izveštaj.json> [--config <app-configuration.json>] [--json]");
+				throw new ArgumentException($"Očekivano: {Apply} <izveštaj.json> [--config <app-configuration.json>] [--json] [--controller-type <tip>]");
 			}
 			string? configPath = null;
 			bool json = false;
+			string? controllerType = null;
 			for (int i = 2; i < args.Count; i++) {
 				switch (args[i]) {
 					case "--config":
@@ -92,11 +94,14 @@ namespace TopPos.DeviceDiscovery
 					case "--json":
 						json = true;
 						break;
+					case "--controller-type":
+						controllerType = ControllerType(Value(args, ref i));
+						break;
 					default:
 						throw new ArgumentException($"Nepoznat argument: {args[i]}");
 				}
 			}
-			return new ApplyRequest(args[1], configPath, json);
+			return new ApplyRequest(args[1], configPath, json, controllerType);
 		}
 
 		public static DetectionOptions ParseDetect(IReadOnlyList<string> args)
@@ -135,8 +140,7 @@ namespace TopPos.DeviceDiscovery
 						tcpPort = int.TryParse(port, out int parsedPort) && parsedPort is > 0 and < 65536 ? parsedPort : throw new ArgumentException($"Neispravan port: {port}");
 						break;
 					case "--controller-type":
-						string type = Value(args, ref i);
-						controllerType = ControllerTypes.Contains(type) ? type : throw new ArgumentException($"Nepoznat model kontrolera: {type} (može: {string.Join(", ", ControllerTypes)})");
+						controllerType = ControllerType(Value(args, ref i));
 						break;
 					default:
 						throw new ArgumentException($"Nepoznat argument: {args[i]}");
@@ -147,6 +151,9 @@ namespace TopPos.DeviceDiscovery
 				ControllerType = controllerType,
 			};
 		}
+
+		private static string ControllerType(string type)
+			=> ControllerTypes.Contains(type) ? type : throw new ArgumentException($"Nepoznat model kontrolera: {type} (može: {string.Join(", ", ControllerTypes)})");
 
 		public static SerialProbeInvocation ParseProbe(IReadOnlyList<string> args)
 		{

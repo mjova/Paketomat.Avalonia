@@ -251,6 +251,39 @@ namespace TopPos.Kiosk.UI.Tests
 			}
 		}
 
+		/// <summary>Dozvoljen tekst od mnogo kratkih redova na niskom ekranu (800x600): manja slova, poslednji red je na ekranu.</summary>
+		[AvaloniaFact]
+		public void Screen_saver_text_taller_than_screen_gets_smaller_font()
+		{
+			var time = new ManualTime();
+			var settings = new ScreenSaverConfiguration { Text = string.Join('\n', Enumerable.Range(1, 10).Select(line => $"Red {line}")) };
+			Assert.Empty(settings.Normalize(_ => true));
+			var screenSaver = new ScreenSaverViewModel(settings, null, time);
+			var window = new MainWindow { Width = 800, Height = 600 };
+			window.Show();
+			try {
+				window.ShowStartupMessage("Paketomat još nije podešen: čeka se konfiguracija.");
+				window.AttachScreenSaver(screenSaver);
+				screenSaver.SetAllowed(true);
+
+				ShowScreenSaver(screenSaver, time);
+				var text = (TextBlock) FindByAutomationId(window, "ScreenSaver.Text")!;
+				Assert.True(text.FontSize < 64, $"veličina slova {text.FontSize}");
+				for (int move = 0; move < 3; move++) {
+					var topLeft = text.TranslatePoint(new Point(0, 0), window)!.Value;
+					Assert.True(topLeft.Y >= 0 && topLeft.Y + text.Bounds.Height <= 600.5, $"tekst čuvara ({topLeft}, {text.Bounds.Size}) izlazi iz prozora");
+					Assert.True(text.TextLayout.Height <= text.Bounds.Height + 1, $"tekst čuvara je odsečen: {text.TextLayout.Height:0} > {text.Bounds.Height:0}");
+					Assert.Equal(10, text.TextLayout.TextLines.Count);
+					time.Advance(TimeSpan.FromSeconds(ScreenSaverConfiguration.DefaultMoveIntervalInSeconds));
+					screenSaver.Tick();
+					Dispatcher.UIThread.RunJobs();
+				}
+			}
+			finally {
+				window.Close();
+			}
+		}
+
 		private static void ShowScreenSaver(ScreenSaverViewModel screenSaver, ManualTime time)
 		{
 			time.Advance(TimeSpan.FromSeconds(ScreenSaverConfiguration.DefaultIdleTimeInSeconds));

@@ -28,16 +28,20 @@ dir=$(dirname "$(readlink -f "$0")")
 write=0
 json=0
 custom_config=0
+controller_type=
 args=()
+previous=
 for arg in "$@"; do
 	case "$arg" in
 		--write) write=1 ;;
 		*)
 			[ "$arg" = "--json" ] && json=1
 			[ "$arg" = "--config" ] && custom_config=1
+			[ "$previous" = "--controller-type" ] && controller_type=$arg
 			args+=("$arg")
 			;;
 	esac
+	previous=$arg
 done
 
 # Detekcija kao korisnik servisa (toppos: dialout za serijske portove, čita konfiguraciju, vlasnik foldera logova), ne kao
@@ -81,4 +85,6 @@ if ! flock -w 120 9; then
 fi
 apply_args=(--detect-apply "$report" --config "$config")
 [ "$json" -eq 1 ] && apply_args+=(--json)
+# Izabran model i koraku upisa: izveštaj piše korisnik toppos, a od modela zavisi da li se Locker.ControllerType menja.
+[ -n "$controller_type" ] && apply_args+=(--controller-type "$controller_type")
 "$dir/TopPos.Kiosk" "${apply_args[@]}"

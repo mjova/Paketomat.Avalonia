@@ -8,11 +8,15 @@ namespace TopPos.Kiosk.UI.Views
 {
 	public partial class ScreenSaverView : UserControl
 	{
+		private const double __minFontSize = 16;
+
+		private readonly double _fontSize;
 		private ScreenSaverViewModel? _viewModel;
 
 		public ScreenSaverView()
 		{
 			InitializeComponent();
+			_fontSize = Label.FontSize;
 			Area.SizeChanged += (_, _) => PlaceText();
 		}
 
@@ -40,15 +44,21 @@ namespace TopPos.Kiosk.UI.Views
 			}
 		}
 
-		// Tekst ceo ostaje na ekranu: širi od ekrana se prelama (uski uspravni ekran, 600 px), a položaj (0..1) je udeo
-		// slobodnog prostora oko njega.
+		// Tekst ceo ostaje na ekranu: širi od ekrana se prelama (uski uspravni ekran, 600 px), viši (mnogo redova, nizak ekran
+		// 800x600) dobija manja slova, a položaj (0..1) je udeo slobodnog prostora oko njega.
 		private void PlaceText()
 		{
 			if (_viewModel == null) {
 				return;
 			}
 			Label.MaxWidth = Area.Bounds.Width > 0 ? Area.Bounds.Width : double.PositiveInfinity;
+			Label.FontSize = _fontSize;
 			Label.Measure(Size.Infinity);
+			// Manja slova i ređe prelamanje: posle smanjenja tekst je obično niži nego po razmeri, pa je dovoljno nekoliko koraka.
+			for (int step = 0; step < 5 && Area.Bounds.Height > 0 && Label.DesiredSize.Height > Area.Bounds.Height && Label.FontSize > __minFontSize; step++) {
+				Label.FontSize = Math.Max(__minFontSize, Math.Floor(Label.FontSize * Area.Bounds.Height / Label.DesiredSize.Height));
+				Label.Measure(Size.Infinity);
+			}
 			var free = new Size(Math.Max(0, Area.Bounds.Width - Label.DesiredSize.Width), Math.Max(0, Area.Bounds.Height - Label.DesiredSize.Height));
 			Canvas.SetLeft(Label, Math.Round(_viewModel.TextX * free.Width));
 			Canvas.SetTop(Label, Math.Round(_viewModel.TextY * free.Height));
