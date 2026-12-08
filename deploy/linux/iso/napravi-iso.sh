@@ -29,6 +29,10 @@ arch=amd64
 cd_key=DF9B9C49EAA9298432589D76DA87E80D6294BE9B
 mirror=https://cdimage.debian.org/debian-cd/current/$arch/iso-cd
 keyring=/usr/share/keyrings/debian-archive-keyring.gpg
+# .NET runtime (dodatni-paketi.txt) nije u Debian arhivi: Microsoft-ov repozitorijum, potpisan ključem microsoft-2025
+# (https://packages.microsoft.com/keys/microsoft-2025.asc; otisak proveren 8.12.2026 nad InRelease za trixie).
+ms_repo=https://packages.microsoft.com/debian/$version/prod
+ms_key=AA86F75E427A19DD33346403EE4D7792F748182B
 
 say() { printf '\n=== %s\n' "$*"; }
 die() { printf '\nGREŠKA: %s\n' "$*" >&2; exit 1; }
@@ -270,10 +274,24 @@ say "Lokalni repozitorijum (Debian $codename)"
 apt_dir="$cache/apt-$codename"
 mkdir -p "$apt_dir/lists/partial" "$apt_dir/archives/partial" "$apt_dir/apt.conf.d" "$apt_dir/prazno"
 : > "$apt_dir/status"
+# Microsoft ključ: samo ključ sa zakucanim otiskom (preuzet fajl može da nosi i druge), kao Debian CD ključ.
+curl -fsSL -o "$work/ms-key.asc" https://packages.microsoft.com/keys/microsoft-2025.asc
+gpg --homedir "$gnupg" --quiet --import "$work/ms-key.asc" 2> /dev/null
+gpg --homedir "$gnupg" --with-colons --fingerprint "$ms_key" | grep -q "^fpr:::::::::$ms_key:" \
+	|| die "Preuzeti ključ nije Microsoft ključ $ms_key."
+gpg --homedir "$gnupg" --export "$ms_key" > "$apt_dir/microsoft.gpg"
 cat > "$apt_dir/sources.list" << EOF
 deb [signed-by=$keyring] https://deb.debian.org/debian $codename main non-free-firmware
 deb [signed-by=$keyring] https://deb.debian.org/debian $codename-updates main non-free-firmware
 deb [signed-by=$keyring] https://security.debian.org/debian-security $codename-security main non-free-firmware
+deb [signed-by=$apt_dir/microsoft.gpg] $ms_repo $codename main
+EOF
+# Iz Microsoft-ovog repozitorijuma samo ono čega Debian nema (dotnet-*): niži prioritet, pa paket koji je i u Debianu
+# (npr. biblioteka) uvek dolazi iz Debiana, i kad Microsoft ima noviju verziju.
+cat > "$apt_dir/preferences" << EOF
+Package: *
+Pin: origin "packages.microsoft.com"
+Pin-Priority: 100
 EOF
 cat > "$apt_dir/apt.conf" << EOF
 Dir::State "$apt_dir";
@@ -285,6 +303,7 @@ Dir::Etc::main "/dev/null";
 Dir::Etc::parts "$apt_dir/apt.conf.d";
 Dir::Etc::sourcelist "$apt_dir/sources.list";
 Dir::Etc::sourceparts "$apt_dir/prazno";
+Dir::Etc::preferences "$apt_dir/preferences";
 Dir::Etc::preferencesparts "$apt_dir/prazno";
 Dir::Etc::trustedparts "$apt_dir/prazno";
 APT::Architecture "$arch";
@@ -326,8 +345,12 @@ add_depends "$package" kioska
 echo "Traženi paketi: $wanted"
 # Osnovni sistem (prioriteti required i important, koje instaler postavlja sa netinst-a) ide u repozitorijum u aktuelnim
 # verzijama: toppos-late.sh ga prvo nadogradi (dist-upgrade), pa novi paketi ne traže verziju koje nema (npr. udev uz
-# noviji libsystemd-shared).
-base=$(apt-cache dumpavail | awk '/^Package:/ { p = $2 } /^Priority: (required|important)$/ { print p }' | sort -u | xargs)
+# noviji libsystemd-shared). Samo iz Debian spiskova: Microsoft-ov repozitorijum ima i pakete sa „Priority: required“
+# (npr. aznfs), koji nisu deo sistema.
+debian_lists=$(find "$apt_dir/lists" -maxdepth 1 -type f -name '*_Packages' ! -name 'packages.microsoft.com_*')
+[ -n "$debian_lists" ] || die "Nema spiskova paketa Debian arhive u $apt_dir/lists."
+# shellcheck disable=SC2086
+base=$(cat $debian_lists | awk '/^Package:/ { p = $2 } /^Priority: (required|important)$/ { print p }' | sort -u | xargs)
 # Zatvorenje zavisnosti (Depends i Pre-Depends, bez Recommends); višak ne smeta. Čisto virtuelni paketi se izostavljaju
 # (njihovi davaoci su u spisku).
 # shellcheck disable=SC2086

@@ -32,6 +32,9 @@ in-target $offline apt-get update
 in-target $offline apt-get -y dist-upgrade
 # shellcheck disable=SC2046
 in-target $offline apt-get install -y --no-install-recommends $(cat "$src/dodatni-paketi.txt")
+# .NET runtime (dodatni-paketi.txt, Microsoft paket) mora biti tamo gde ga program traži (/usr/share/dotnet).
+ls -d /target/usr/share/dotnet/shared/Microsoft.NETCore.App/10.* > /dev/null 2>&1 \
+	|| { echo ".NET runtime 10 nije instaliran u /usr/share/dotnet."; exit 1; }
 
 # Kiosk: .deb izdanja, kao nadogradnja kroz portal (dpkg zna paket i verziju od prve instalacije). Zavisnosti rešava apt
 # iz lokalnog repozitorijuma, a postinst instalira izdanje (install.sh --deb). postinst neuspeh install.sh-a samo

@@ -170,8 +170,12 @@ deploy/linux/iso/napravi-iso.sh --paket Installer/deb/toppos-kiosk_<verzija>_amd
 - netinst se preuzima sa cdimage.debian.org i proverava (SHA256SUMS sa potpisom Debian CD ključa, otisak u skripti); isto
   važi za ISO dat sa `--iso` (ranija tačkasta izdanja iz `cdimage/archive`);
 - zavisnosti iz `Depends` paketa kioska (`paketi.txt` i ICU) i `iso/dodatni-paketi.txt` (`openssh-server`, `sudo`, `ifupdown`, `dhcpcd-base`,
-  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta, `systemd-timesyncd` za tačan sat) se
-  sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na ISO-u;
+  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta, `systemd-timesyncd` za tačan sat,
+  `dotnet-runtime-10.0`) se sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na
+  ISO-u. .NET runtime nije u Debian arhivi: dolazi iz Microsoft-ovog repozitorijuma (`packages.microsoft.com/debian/13/prod`,
+  ključ `microsoft-2025` sa otiskom u skripti), sa nižim prioritetom, pa iz njega ulazi samo ono čega Debian nema.
+  Instalira se u `/usr/share/dotnet` (provera na kraju instalacije); Microsoft-ov repozitorijum ne ostaje u izvorima
+  mašine, pa se runtime ne ažurira sam (zakrpa se pušta svesno). Kiosk paket za sada i dalje nosi svoj runtime;
 - lozinka servisnog korisnika se kuca pri pravljenju; u ISO ide samo heš. ISO zato nije za javno deljenje. Ishod je
   `Installer/iso/toppos-paketomat-debian13-<verzija>.iso` (van git-a) sa `.sha256`;
 - servisni pristup za probu flote (dok daljinski pristup nije pouzdan; bez opcija ga nema): `--ssh-kljuc <fajl.pub>`
@@ -222,12 +226,12 @@ opsegu, npr. `192.168.1.0/24` ili `192.168.1.50`; najviše /22), `--tcp-port <n>
 3.12.2026: serijski modeli se probom ne razlikuju pouzdano). Uz izabran model proba se samo njegov protokol: serijski model
 bez mreže, mrežni bez serijskih proba kontrolera. `--write` tada upisuje samo port ili adresu, a `Locker.ControllerType`
 ne menja; izveštaj (i JSON, polje `ControllerType`) navodi izabran model, a drugi mrežni model na adresi BU-a je napomena.
+Korak upisa (root) dobija izabran model i od `detect.sh`, ne samo iz izveštaja, i odbija izveštaj za drugi model.
+Port serijskog kontrolera iz konfiguracije (tip ostaje) se ne daje drugom uređaju ni kad je nađen mrežni kontroler.
 Izlaz: 0 svi uređaji nađeni, 1 neki nije nađen ili je nađen više puta, 2 detekcija ili upis nije izvršen (i kad je
 prekinuta sa Ctrl+C). Log: `/var/log/toppos-kiosk/detekcija-*.log`.
 
 Šta se proba, redom (port na kome je uređaj nađen se dalje ne proba):
-Korak upisa (root) dobija izabran model i od `detect.sh`, ne samo iz izveštaja, i odbija izveštaj za drugi model.
-Port serijskog kontrolera iz konfiguracije (tip ostaje) se ne daje drugom uređaju ni kad je nađen mrežni kontroler.
 1. **POS terminal** na svim serijskim portovima (9600, 115200): upit broja terminala (ReturnTID), nije plaćanje.
 2. **Barkod skener** (9600, 115200): upit podešavanja.
 3. **Serijski kontroler** (Serial i SerialDailyExpress, 115200, 9600): upit stanja vrata prvog modula (DD).
