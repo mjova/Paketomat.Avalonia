@@ -5,7 +5,7 @@ using System.Text;
 namespace TopPos.Release.Deb
 {
 	/// <summary>
-	/// Pisač <c>.tar.gz</c> članova <c>.deb</c>-a (<c>control</c> i <c>data</c>).
+	/// Pisač tar članova <c>.deb</c>-a: <c>control.tar.gz</c> i nekompresovan tar za <c>data.tar.xz</c> (<see cref="Xz"/>).
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -32,9 +32,18 @@ namespace TopPos.Release.Deb
 		public static byte[] Build(IReadOnlyList<DebFile> files, DateTimeOffset timestamp)
 		{
 			using var raw = new MemoryStream();
+			using (var gzip = new GZipStream(raw, CompressionLevel.Optimal, leaveOpen: true)) {
+				gzip.Write(BuildTar(files, timestamp));
+			}
+			return raw.ToArray();
+		}
 
-			using (var gzip = new GZipStream(raw, CompressionLevel.Optimal, leaveOpen: true))
-			using (var tar = new TarWriter(gzip, TarEntryFormat.Ustar, leaveOpen: true)) {
+		/// <summary>Tar bez kompresije (USTAR, root:root, direktorijumi pre fajlova).</summary>
+		public static byte[] BuildTar(IReadOnlyList<DebFile> files, DateTimeOffset timestamp)
+		{
+			using var raw = new MemoryStream();
+
+			using (var tar = new TarWriter(raw, TarEntryFormat.Ustar, leaveOpen: true)) {
 				foreach (var directory in DirectoriesOf(files)) {
 					tar.WriteEntry(DirectoryEntry(directory, timestamp));
 				}

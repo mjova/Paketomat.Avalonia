@@ -52,7 +52,15 @@ namespace TopPos.Release.Tests
 		{
 			using var compressed = new MemoryStream(tarGz);
 			using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
-			using var reader = new TarReader(gzip);
+			return ReadTar(gzip);
+		}
+
+		/// <summary><c>data.tar.xz</c>: raspakuje program xz (isti koji traži alat za izdanje), ne kod gradioca.</summary>
+		public static List<ReadEntry> ReadTarXz(byte[] tarXz) => ReadTar(new MemoryStream(TopPos.Release.Deb.Xz.Decompress(tarXz)));
+
+		private static List<ReadEntry> ReadTar(Stream tarStream)
+		{
+			using var reader = new TarReader(tarStream);
 			var entries = new List<ReadEntry>();
 			while (reader.GetNextEntry() is { } entry) {
 				byte[] data = [];
@@ -68,7 +76,7 @@ namespace TopPos.Release.Tests
 			return entries;
 		}
 
-		public static List<ReadEntry> ReadData(byte[] package) => ReadTarGz(MemberData(package, "data.tar.gz"));
+		public static List<ReadEntry> ReadData(byte[] package) => ReadTarXz(MemberData(package, "data.tar.xz"));
 
 		public static List<ReadEntry> ReadControl(byte[] package) => ReadTarGz(MemberData(package, "control.tar.gz"));
 	}

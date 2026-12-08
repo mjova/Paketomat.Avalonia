@@ -9,7 +9,7 @@ namespace TopPos.Release.Deb
 	/// <remarks>
 	/// <para>
 	/// <c>System.Formats.Tar</c> pokriva tar, ali <c>ar</c> u .NET-u ne postoji — a <c>.deb</c> je <c>ar</c> arhiva sa tačno
-	/// tri člana, u tačno ovom redu: <c>debian-binary</c>, <c>control.tar.gz</c>, <c>data.tar.gz</c>. Redosled nije
+	/// tri člana, u tačno ovom redu: <c>debian-binary</c>, <c>control.tar.gz</c>, <c>data.tar.xz</c>. Redosled nije
 	/// stilski: <c>dpkg</c> čita tok i očekuje verziju formata pre svega ostalog.
 	/// </para>
 	/// <para>

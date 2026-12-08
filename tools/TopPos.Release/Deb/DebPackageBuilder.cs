@@ -6,7 +6,7 @@ namespace TopPos.Release.Deb
 {
 	/// <summary>Šta ulazi u paket.</summary>
 	/// <param name="Control">Polja <c>control</c> fajla; <c>Installed-Size</c> računa gradilac.</param>
-	/// <param name="Payload">Fajlovi koji se instaliraju (<c>data.tar.gz</c>).</param>
+	/// <param name="Payload">Fajlovi koji se instaliraju (<c>data.tar.xz</c>).</param>
 	/// <param name="MaintainerScripts"><c>postinst</c> i sl. — idu u <c>control.tar.gz</c>, ne instaliraju se.</param>
 	/// <param name="Timestamp">Jedno vreme za sve unose: paket od istog ulaza je isti niz bajtova.</param>
 	public sealed record DebPackageSpec(
@@ -59,7 +59,8 @@ namespace TopPos.Release.Deb
 			ArArchiveWriter.WriteMagic(output);
 			ArArchiveWriter.WriteMember(output, "debian-binary", Encoding.ASCII.GetBytes(__formatVersion), spec.Timestamp);
 			ArArchiveWriter.WriteMember(output, "control.tar.gz", TarGzWriter.Build(controlFiles, spec.Timestamp), spec.Timestamp);
-			ArArchiveWriter.WriteMember(output, "data.tar.gz", TarGzWriter.Build(spec.Payload, spec.Timestamp), spec.Timestamp);
+			// Sadržaj xz-om (manji paket za prenos na flotu); kontrolni deo ostaje gzip (nekoliko KiB, čita ga i DebControlReader).
+			ArArchiveWriter.WriteMember(output, "data.tar.xz", Xz.Compress(TarGzWriter.BuildTar(spec.Payload, spec.Timestamp)), spec.Timestamp);
 		}
 
 		/// <summary><c>Installed-Size</c> u KiB, po <c>dpkg</c> konvenciji zaokruženo <b>nagore</b> po fajlu.</summary>

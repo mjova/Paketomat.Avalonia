@@ -46,7 +46,7 @@ namespace TopPos.Release.Tests
 
 		[Fact]
 		public void Package_has_the_three_members_in_order()
-			=> Assert.Equal(["debian-binary", "control.tar.gz", "data.tar.gz"], DebReader.ReadMembers(Build()).Select(m => m.Name));
+			=> Assert.Equal(["debian-binary", "control.tar.gz", "data.tar.xz"], DebReader.ReadMembers(Build()).Select(m => m.Name));
 
 		[Fact]
 		public void Control_names_the_release_label_and_dependencies()

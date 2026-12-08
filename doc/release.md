@@ -11,7 +11,8 @@ deploy\build-release.cmd -Increment minor   # ili major; none = ista verzija, sa
 `build-release.cmd` poziva `build-release.ps1` sa `-SkipWindows`; direktan poziv `.ps1` bez tog prekidača pravi i
 Windows paket (traži Inno Setup).
 
-Potrebno na mašini: .NET SDK, Git for Windows (Git Bash za `publish.sh`), za Windows paket Inno Setup 6 (`ISCC.exe`) i privatni ključ
+Potrebno na mašini: .NET SDK, Git for Windows (Git Bash za `publish.sh`; njegov `xz.exe` pakuje sadržaj .deb-a — `data.tar.xz`,
+oko 30 % manji paket od gzip-a, odluka 8.12.2026; druga putanja: `TOPPOS_XZ`), za Windows paket Inno Setup 6 (`ISCC.exe`) i privatni ključ
 paketomata `r:\TopPos\paketomat\paketomat-signing.key` (isti kao za v2; bez ključa izdanja nema). `openssl` nije
 potreban: potpisuje `tools/TopPos.Release` (.NET RSA, isti RSA-SHA256 PKCS#1 v1.5 kao `openssl dgst -sha256 -sign`).
 
