@@ -170,12 +170,8 @@ deploy/linux/iso/napravi-iso.sh --paket Installer/deb/toppos-kiosk_<verzija>_amd
 - netinst se preuzima sa cdimage.debian.org i proverava (SHA256SUMS sa potpisom Debian CD ključa, otisak u skripti); isto
   važi za ISO dat sa `--iso` (ranija tačkasta izdanja iz `cdimage/archive`);
 - zavisnosti iz `Depends` paketa kioska (`paketi.txt` i ICU) i `iso/dodatni-paketi.txt` (`openssh-server`, `sudo`, `ifupdown`, `dhcpcd-base`,
-  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta, `systemd-timesyncd` za tačan sat,
-  `dotnet-runtime-10.0`) se sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na
-  ISO-u. .NET runtime nije u Debian arhivi: dolazi iz Microsoft-ovog repozitorijuma (`packages.microsoft.com/debian/13/prod`,
-  ključ `microsoft-2025` sa otiskom u skripti), sa nižim prioritetom, pa iz njega ulazi samo ono čega Debian nema.
-  Instalira se u `/usr/share/dotnet` (provera na kraju instalacije); Microsoft-ov repozitorijum ne ostaje u izvorima
-  mašine, pa se runtime ne ažurira sam (zakrpa se pušta svesno). Kiosk paket za sada i dalje nosi svoj runtime;
+  `python3`, `alsa-utils`, `curl` i `ca-certificates` za instalaciju agenta iz portala, `grim` za sliku ekrana iz agenta, `systemd-timesyncd` za tačan sat) se
+  sa svim zavisnostima preuzimaju preko apt-a (potpis Debian arhive) u lokalni repozitorijum na ISO-u;
 - lozinka servisnog korisnika se kuca pri pravljenju; u ISO ide samo heš. ISO zato nije za javno deljenje. Ishod je
   `Installer/iso/toppos-paketomat-debian13-<verzija>.iso` (van git-a) sa `.sha256`;
 - servisni pristup za probu flote (dok daljinski pristup nije pouzdan; bez opcija ga nema): `--ssh-kljuc <fajl.pub>`
