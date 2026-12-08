@@ -244,6 +244,8 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       čeka konfiguraciju); gase ga dodir, taster, barkod i promena stanja; prvi dodir ne stiže do kiosk-a. Gašenje ekrana
       nije planirano. E2E `ScreenSaverTests` na Kiosk3-Linux (.63, cage, uinput dodir) 7.12.2026: prvi dodir ne
       pokreće tok; CPU kiosk-a ~9,5 % jezgra i sa čuvarom i bez njega. Izgled (VMware konzola) korisnik potvrdio 7.12.2026
+- [x] Kursor sakriven nad celim kiosk-om (`Cursor="None"` na glavnom prozoru, odluka korisnika 8.12.2026): na pravom
+      računaru pod cage-om bio je vidljiv (verovatno touchscreen koji se prijavi i kao miš); servisni meni, ako bude, s tastature
 - [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps

@@ -1,6 +1,8 @@
 <!--
 Glavni prozor kioska: v2 MainWindow.xaml; zaglavlje, koraci, stranica i podnožje su u šest layouta (Views/MainWindow,
 v2 MainWindow*Layout.xaml + Steps.xaml), izbor po veličini prozora (LayoutContent).
+Kursor je sakriven (Cursor se nasleđuje na sve kontrole): ekran je samo na dodir, a pod cage-om se kursor video na pravom
+računaru (odluka korisnika 8.12.2026; servisni meni, ako bude, radiće s tastature).
 -->
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -15,6 +17,7 @@ v2 MainWindow*Layout.xaml + Steps.xaml), izbor po veličini prozora (LayoutConte
         WindowStartupLocation="CenterScreen"
         CanResize="False"
         WindowDecorations="None"
+        Cursor="None"
         Background="{DynamicResource ApplicationBackgroundColor}">
 
 	<Window.Styles>

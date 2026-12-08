@@ -94,6 +94,23 @@ namespace TopPos.Kiosk.UI.Tests
 		}
 
 		/// <summary>
+		/// Kursor je sakriven nad celim kiosk-om: prozor ima <c>Cursor="None"</c>, a nijedna kontrola ne postavlja svoj (npr.
+		/// TextBox bi iz teme dobio IBeam). Pod cage-om bi se inače video kad se touchscreen prijavi i kao miš.
+		/// </summary>
+		[AvaloniaFact]
+		public void Mouse_cursor_is_hidden_over_whole_kiosk()
+		{
+			using var kiosk = new Kiosk("Posta");
+			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = 1280, Height = 800 });
+			AssertShown(window, "StartPage.RecipientPickUpPackage", "Start");
+
+			Assert.NotNull(window.Cursor);
+			Assert.Equal(new Cursor(StandardCursorType.None).ToString(), window.Cursor.ToString());
+			var own = window.GetVisualDescendants().OfType<InputElement>().Where(element => !ReferenceEquals(element.Cursor, window.Cursor)).ToList();
+			Assert.True(own.Count == 0, "kontrole sa svojim kursorom: " + string.Join(", ", own.Select(element => element.GetType().Name + " " + element.Name)));
+		}
+
+		/// <summary>
 		/// Čuvar ekrana prekriva ceo kiosk; prvi dodir (na dugme ispod) ga samo gasi, a sledeći radi kao inače. Van početnog
 		/// ekrana se ne pali.
 		/// </summary>
