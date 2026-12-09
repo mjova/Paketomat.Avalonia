@@ -250,7 +250,10 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       miš RustDesk-a): paket nosi providnu temu `app/cursors/default` (Xcursor 1×1, pravi je `publish.sh`), a
       `kiosk-session.sh` postavlja `XCURSOR_PATH` (cage ne čita `XCURSOR_THEME`, wlroots učitava temu „default“). Proba na
       .82 (VMware konzola, korisnik 9.12.2026): bez teme kursor u centru, sa temom ga nema (hardverski i softverski kursor,
-      ponovljeni restart)
+      ponovljeni restart). Posle izdanja 4.0.11 kursor se u VMware konzoli ipak video (posle boot-a, na čuvaru ekrana), a slika
+      u ravni kursora je bila potpuno providna (pročitana iz DRM bafera): VMware prikazuje kursor čim ravan ima bilo kakvu
+      sliku. Zato na vmwgfx `kiosk-session.sh` uključuje i `WLR_NO_HARDWARE_CURSORS=1` (softverski kursor); proba preko
+      drop-in-a: bez kursora posle restarta i na čuvaru
 - [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps
