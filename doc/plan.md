@@ -246,6 +246,11 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       pokreće tok; CPU kiosk-a ~9,5 % jezgra i sa čuvarom i bez njega. Izgled (VMware konzola) korisnik potvrdio 7.12.2026
 - [x] Kursor sakriven nad celim kiosk-om (`Cursor="None"` na glavnom prozoru, odluka korisnika 8.12.2026): na pravom
       računaru pod cage-om bio je vidljiv (verovatno touchscreen koji se prijavi i kao miš); servisni meni, ako bude, s tastature
+- [x] Kursor cage-a u centru ekrana do prvog ulaska pokazivača u prozor (9.12.2026, ServiceAgent; pokazivač je i virtuelni
+      miš RustDesk-a): paket nosi providnu temu `app/cursors/default` (Xcursor 1×1, pravi je `publish.sh`), a
+      `kiosk-session.sh` postavlja `XCURSOR_PATH` (cage ne čita `XCURSOR_THEME`, wlroots učitava temu „default“). Proba na
+      .82 (VMware konzola, korisnik 9.12.2026): bez teme kursor u centru, sa temom ga nema (hardverski i softverski kursor,
+      ponovljeni restart)
 - [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps

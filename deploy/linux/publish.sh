@@ -75,6 +75,19 @@ printf '%s\n' "$label" > "$stage/app/paketomat.ver"
 cp deploy/linux/install.sh deploy/linux/uninstall.sh deploy/linux/paketi.txt deploy/linux/boot-mode.sh deploy/linux/podesi-kiosk.sh \
 	deploy/linux/toppos-kiosk.service "$stage/"
 cp deploy/linux/kiosk-session.sh deploy/linux/detect.sh "$stage/app/"
+# Providna tema kursora za cage (kiosk-session.sh postavlja XCURSOR_PATH): cage učitava temu „default“ i do prvog ulaska
+# pokazivača u prozor kioska (koji ima Cursor="None") crta kursor „default“ u centru ekrana. Xcursor fajl: zaglavlje
+# (magic, 16, verzija 1.0, jedna stavka), stavka (slika, nominalna veličina 24, na poziciji 28), slika 1×1 sa providnim
+# pikselom (zaglavlje 36, tip, veličina, verzija 1, širina, visina, hotspot 0,0, kašnjenje 0, ARGB 0). Brojevi su LE.
+mkdir -p "$stage/app/cursors/default/cursors"
+printf '[Icon Theme]\nName=default\nComment=TopPos kiosk: providan kursor\n' > "$stage/app/cursors/default/index.theme"
+for cursor in default left_ptr; do
+	printf 'Xcur\020\000\000\000\000\000\001\000\001\000\000\000\002\000\375\377\030\000\000\000\034\000\000\000' \
+		> "$stage/app/cursors/default/cursors/$cursor"
+	printf '\044\000\000\000\002\000\375\377\030\000\000\000\001\000\000\000\001\000\000\000\001\000\000\000' \
+		>> "$stage/app/cursors/default/cursors/$cursor"
+	printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' >> "$stage/app/cursors/default/cursors/$cursor"
+done
 # Prava izvršavanja ne zavise od checkout-a (Windows ih ne čuva); install.sh ih ionako postavlja na uređaju.
 chmod 755 "$stage/install.sh" "$stage/uninstall.sh" "$stage/boot-mode.sh" "$stage/podesi-kiosk.sh" "$stage/app/kiosk-session.sh" "$stage/app/detect.sh" \
 	"$stage/app/TopPos.Kiosk"

@@ -57,6 +57,11 @@ if [ -z "${WLR_RENDERER:-}" ]; then
 	done
 fi
 
+# Kursor: cage crta svoj kursor (u centru ekrana) čim postoji pokazivač, a na paketomatu je to i virtuelni miš RustDesk-a.
+# Kiosk krije kursor tek kad pokazivač uđe u njegov prozor, pa cage dobija providnu temu iz paketa. Cage ne čita
+# XCURSOR_THEME: wlroots učitava temu „default“ sa XCURSOR_PATH. Vrednost zadata spolja ima prednost.
+export XCURSOR_PATH="${XCURSOR_PATH:-$program_dir/cursors}"
+
 stopping=
 cage_pid=
 trap stop TERM INT
