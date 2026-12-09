@@ -111,6 +111,60 @@ namespace TopPos.Kiosk.UI.Tests
 		}
 
 		/// <summary>
+		/// Pomeranje miša (operater preko RustDesk-a) prikazuje strelicu nad celim kiosk-om; dodir je krije odmah, a bez
+		/// pomeranja se krije posle zadatog vremena.
+		/// </summary>
+		[AvaloniaFact]
+		public void Mouse_movement_shows_cursor_until_touch_or_timeout()
+		{
+			using var kiosk = new Kiosk("Posta");
+			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = 1280, Height = 800 });
+			AssertShown(window, "StartPage.RecipientPickUpPackage", "Start");
+			var hidden = new Cursor(StandardCursorType.None).ToString();
+			var arrow = new Cursor(StandardCursorType.Arrow).ToString();
+			Assert.NotEqual(hidden, arrow);
+			var point = new Point(4, window.ClientSize.Height / 2);
+
+			// Prvi događaj (ulazak pokazivača u prozor, bez pomeranja) ne prikazuje kursor.
+			window.MouseMove(point);
+			Dispatcher.UIThread.RunJobs();
+			Assert.Equal(hidden, window.Cursor!.ToString());
+			window.MouseMove(point + new Point(2, 0));
+			Dispatcher.UIThread.RunJobs();
+			Assert.Equal(arrow, window.Cursor!.ToString());
+			var button = FindByAutomationId(window, "StartPage.RecipientPickUpPackage")!;
+			Assert.Same(window.Cursor, button.Cursor);
+
+			Tap(window, point);
+			Assert.Equal(hidden, window.Cursor!.ToString());
+
+			window.SetMouseCursorHideTime(TimeSpan.FromMilliseconds(300));
+			window.MouseMove(point + new Point(1, 0));
+			Dispatcher.UIThread.RunJobs();
+			Assert.Equal(arrow, window.Cursor!.ToString());
+			var elapsed = Stopwatch.StartNew();
+			while (window.Cursor!.ToString() != hidden) {
+				Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(5), "kursor se ne krije posle vremena bez pomeranja miša");
+				Pump(TimeSpan.FromMilliseconds(50));
+			}
+		}
+
+		/// <summary>Vreme 0: kursor se ne prikazuje ni kad se miš pomera.</summary>
+		[AvaloniaFact]
+		public void Zero_hide_time_never_shows_mouse_cursor()
+		{
+			using var kiosk = new Kiosk("Posta");
+			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = 1280, Height = 800 });
+			AssertShown(window, "StartPage.RecipientPickUpPackage", "Start");
+			window.SetMouseCursorHideTime(TimeSpan.Zero);
+
+			window.MouseMove(new Point(10, 10));
+			window.MouseMove(new Point(20, 10));
+			Dispatcher.UIThread.RunJobs();
+			Assert.Equal(new Cursor(StandardCursorType.None).ToString(), window.Cursor!.ToString());
+		}
+
+		/// <summary>
 		/// Čuvar ekrana prekriva ceo kiosk; prvi dodir (na dugme ispod) ga samo gasi, a sledeći radi kao inače. Van početnog
 		/// ekrana se ne pali.
 		/// </summary>

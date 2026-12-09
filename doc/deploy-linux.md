@@ -280,6 +280,18 @@ toku korisnika (plaćanje, otvorena vrata), u servisnoj sesiji ni dok je otvoren
 skeniran barkod i svaka promena stanja (i zahtev Agenta). Prvi dodir samo gasi čuvar i ne pritisne dugme ispod;
 barkod se posle gašenja obrađuje kao i inače.
 
+## Kursor miša
+
+Kupac koristi dodir, pa je kursor skriven. Kad se miš pomeri (operater preko RustDesk-a ili USB miš), kiosk prikazuje
+strelicu, da se vidi gde se klikće. Dodir je krije odmah, a bez pomeranja miša nestaje posle
+`General.MouseCursorHideTimeInSeconds` sekundi (podrazumevano 10, opseg 0–3600; 0 = kursor se nikad ne prikazuje;
+neispravna vrednost daje podrazumevanu, uz upozorenje u logu). Prikaz i skrivanje se beleže u logu (Debug,
+`Kursor miša: …`); touchscreen koji se javlja kao miš tu se vidi kao „prikazan“ posle dodira.
+
+`kiosk-session.sh` zato pokreće cage sa softverskim kursorom (`WLR_NO_HARDWARE_CURSORS=1`): kursor u posebnoj ravni ne
+vidi RustDesk-ovo DRM hvatanje, a VMware konzola ga prikazuje i kad je providan. Do prvog ulaska pokazivača u prozor
+kioska cage crta svoj kursor, pa dobija providnu temu iz paketa (`app/cursors`, `XCURSOR_PATH` samo za cage).
+
 ## Kiosk ili desktop pri boot-u
 
 ```

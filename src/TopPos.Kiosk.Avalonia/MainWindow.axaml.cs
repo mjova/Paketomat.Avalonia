@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Microsoft.Extensions.Logging;
 using TopPos.Kiosk;
 using TopPos.Kiosk.UI.Controls;
 using TopPos.Kiosk.ViewModels;
@@ -20,6 +21,64 @@ namespace TopPos.Kiosk.UI
 			AddHandler(PointerPressedEvent, OnPreviewPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
 			AddHandler(PointerReleasedEvent, OnPreviewPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
 			AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+			// Kursor miša: pomeranje miša ga prikazuje, dodir krije.
+			AddHandler(PointerMovedEvent, OnPreviewPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
+		}
+
+		// Kursor miša (odluka korisnika 9.12.2026): skriven (Cursor="None" u axaml-u, nasleđuje se na sve kontrole), a prikazuje se
+		// dok se miš pomera (RustDesk-ov virtuelni ili USB miš), da operater na daljinu vidi gde klikće. Kupac koristi dodir:
+		// dodir ga krije odmah, a bez pomeranja miša se krije posle _mouseCursorHideTime (TimeSpan.Zero: nikad se ne prikazuje).
+		private static readonly Cursor __hiddenCursor = new(StandardCursorType.None);
+		private static readonly Cursor __mouseCursor = new(StandardCursorType.Arrow);
+		private TimeSpan _mouseCursorHideTime = TimeSpan.FromSeconds(GeneralConfiguration.DefaultMouseCursorHideTimeInSeconds);
+		private DispatcherTimer? _mouseCursorTimer;
+		private ILogger? _mouseCursorLogger;
+		// Poslednji položaj miša: događaj bez promene položaja (pokazivač uđe u prozor kad se prozor pojavi ispod njega) ne
+		// prikazuje kursor.
+		private Point? _lastMousePosition;
+
+		/// <summary>
+		/// Koliko se kursor vidi posle poslednjeg pomeranja miša (<see cref="TimeSpan.Zero"/>: nikad se ne prikazuje); prikaz i
+		/// skrivanje idu u log (Debug), da se vidi i touchscreen koji se javlja kao miš.
+		/// </summary>
+		public void SetMouseCursorHideTime(TimeSpan hideTime, ILogger? logger = null)
+		{
+			_mouseCursorHideTime = hideTime;
+			_mouseCursorLogger = logger;
+			HideMouseCursor("podešavanje");
+		}
+
+		private void OnPreviewPointerMoved(object? sender, PointerEventArgs e)
+		{
+			if (e.Pointer.Type != PointerType.Mouse || _mouseCursorHideTime <= TimeSpan.Zero) {
+				return;
+			}
+			var position = e.GetPosition(this);
+			bool moved = _lastMousePosition is { } last && last != position;
+			_lastMousePosition = position;
+			if (!moved) {
+				return;
+			}
+			if (!ReferenceEquals(Cursor, __mouseCursor)) {
+				Cursor = __mouseCursor;
+				_mouseCursorLogger?.LogDebug("Kursor miša: prikazan (pomeranje miša).");
+			}
+			if (_mouseCursorTimer == null) {
+				_mouseCursorTimer = new DispatcherTimer(DispatcherPriority.Normal);
+				_mouseCursorTimer.Tick += (_, _) => HideMouseCursor("miš se ne pomera");
+			}
+			_mouseCursorTimer.Stop();
+			_mouseCursorTimer.Interval = _mouseCursorHideTime;
+			_mouseCursorTimer.Start();
+		}
+
+		private void HideMouseCursor(string reason)
+		{
+			_mouseCursorTimer?.Stop();
+			if (ReferenceEquals(Cursor, __mouseCursor)) {
+				_mouseCursorLogger?.LogDebug("Kursor miša: skriven ({Reason}).", reason);
+			}
+			Cursor = __hiddenCursor;
 		}
 
 		private ScreenSaverViewModel? _screenSaver;
@@ -47,6 +106,7 @@ namespace TopPos.Kiosk.UI
 		protected override void OnClosed(EventArgs e)
 		{
 			_screenSaverTimer?.Stop();
+			_mouseCursorTimer?.Stop();
 			base.OnClosed(e);
 		}
 
@@ -54,6 +114,9 @@ namespace TopPos.Kiosk.UI
 		// gesta.
 		private void OnPreviewPointerPressed(object? sender, PointerPressedEventArgs e)
 		{
+			if (e.Pointer.Type != PointerType.Mouse) {
+				HideMouseCursor("dodir");
+			}
 			if (_screenSaver == null) {
 				return;
 			}

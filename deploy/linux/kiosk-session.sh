@@ -11,7 +11,8 @@ start_cage() {
 	cage_pid=
 	[ -z "$stopping" ] || return 0
 	started=$(date +%s)
-	/usr/bin/cage -d -- "$program_dir/TopPos.Kiosk" &
+	# XCURSOR_PATH (providna tema) samo za cage: kiosk bi preko libXcursor-a iz nje uzeo i strelicu koju prikazuje mišu.
+	/usr/bin/cage -d -- /usr/bin/env -u XCURSOR_PATH "$program_dir/TopPos.Kiosk" &
 	cage_pid=$!
 	[ -z "$stopping" ] || stop
 }
@@ -47,20 +48,23 @@ wait_cage() {
 }
 
 # VMware (vmwgfx): cage sa GPU iscrtavanjem pravi slike koje RustDesk-ovo DRM hvatanje ne čita (klijent stoji na „waiting for
-# image“), pa se odmah crta softverski. Kursor takođe: VMware konzola prikazuje kursor čim ravan kursora ima sliku, i kad je
-# potpuno providna (tema ispod, Cursor="None" kioska; proba na .82 9.12.2026), a softverski providan kursor se ne vidi.
-# Na pravom hardveru ostaju GPU i ravan kursora; vrednost zadata spolja (drop-in) ima prednost.
-for driver in /sys/class/drm/card[0-9]*/device/driver; do
-	if [ "$(basename "$(readlink -f "$driver")")" = vmwgfx ]; then
-		[ -n "${WLR_RENDERER:-}" ] || export WLR_RENDERER=pixman
-		[ -n "${WLR_NO_HARDWARE_CURSORS:-}" ] || export WLR_NO_HARDWARE_CURSORS=1
-		break
-	fi
-done
+# image“), pa se odmah crta softverski. Na pravom hardveru ostaje GPU; vrednost zadata spolja (drop-in) ima prednost.
+if [ -z "${WLR_RENDERER:-}" ]; then
+	for driver in /sys/class/drm/card[0-9]*/device/driver; do
+		if [ "$(basename "$(readlink -f "$driver")")" = vmwgfx ]; then
+			export WLR_RENDERER=pixman
+			break
+		fi
+	done
+fi
 
-# Kursor: cage crta svoj kursor (u centru ekrana) čim postoji pokazivač, a na paketomatu je to i virtuelni miš RustDesk-a.
-# Kiosk krije kursor tek kad pokazivač uđe u njegov prozor, pa cage dobija providnu temu iz paketa. Cage ne čita
-# XCURSOR_THEME: wlroots učitava temu „default“ sa XCURSOR_PATH. Vrednost zadata spolja ima prednost.
+# Kursor (odluke korisnika 8. i 9.12.2026): skriven, a kiosk ga prikazuje dok se miš pomera (operater preko RustDesk-a).
+# - Softverski, na svakom računaru: kursor u posebnoj ravni (hardverski) RustDesk-ovo DRM hvatanje ne vidi, a VMware konzola
+#   prikazuje kursor čim ravan ima sliku, i kad je potpuno providna (proba na .82 9.12.2026).
+# - Providna tema za cage: cage crta svoj kursor (u centru ekrana) čim postoji pokazivač (i virtuelni miš RustDesk-a), sve
+#   dok pokazivač ne uđe u prozor kioska. Cage ne čita XCURSOR_THEME: wlroots učitava temu „default“ sa XCURSOR_PATH.
+# Vrednosti zadate spolja imaju prednost.
+export WLR_NO_HARDWARE_CURSORS="${WLR_NO_HARDWARE_CURSORS:-1}"
 export XCURSOR_PATH="${XCURSOR_PATH:-$program_dir/cursors}"
 
 stopping=

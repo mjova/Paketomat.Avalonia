@@ -114,6 +114,15 @@ namespace TopPos.Kiosk
 
 		public bool PlayButtonPressedSound { get; set; } = true;
 
+		public const int DefaultMouseCursorHideTimeInSeconds = 10;
+		public const int MaxMouseCursorHideTimeInSeconds = 3600;
+
+		/// <summary>
+		/// v4 (odluka korisnika 9.12.2026): koliko sekundi posle poslednjeg pomeranja miša (RustDesk ili USB miš) se kursor još
+		/// vidi, da operater na daljinu vidi gde klikće; dodir ga krije odmah. 0 = kursor se nikad ne prikazuje.
+		/// </summary>
+		public int MouseCursorHideTimeInSeconds { get; set; } = DefaultMouseCursorHideTimeInSeconds;
+
 		public string ExternalTerminalPaymentMessageId { get; set; } = default!;
 		public string Brand {  get; set; } = default!;
 

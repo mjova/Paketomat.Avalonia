@@ -274,6 +274,7 @@ namespace TopPos.Kiosk.UI
 												 langManager, statusSource, coordinator, audioPlayer, App.FindLanguageImage, appContext, microsoftLogger,
 												 screenSaver);
 			window.AttachScreenSaver(screenSaver);
+			window.SetMouseCursorHideTime(MouseCursorHideTime(appConfiguration.General, microsoftLogger), microsoftLogger);
 			window.Attach(_viewModel, appConfiguration.ScreenResolution);
 			microsoftLogger.LogInformation("Pokretanje: tema i prikaz (UI nit) {Milliseconds} ms", startupStep.ElapsedMilliseconds);
 			startupStep.Restart();
@@ -607,6 +608,28 @@ namespace TopPos.Kiosk.UI
 			logger.LogInformation("Čuvar ekrana: uključen={Enabled}, posle {Idle} s bez aktivnosti, tekst se pomera na {Move} s, boja {Color}, tekst \"{Text}\".",
 								  settings.Enabled, settings.IdleTimeInSeconds, settings.MoveIntervalInSeconds, settings.TextColor, settings.Text);
 			return new ScreenSaverViewModel(settings, logger);
+		}
+
+		/// <summary>
+		/// v4: koliko se kursor miša vidi posle pomeranja miša (<see cref="GeneralConfiguration.MouseCursorHideTimeInSeconds"/>);
+		/// vrednost van opsega zamenjuje podrazumevana (upozorenje u log).
+		/// </summary>
+		private static TimeSpan MouseCursorHideTime(GeneralConfiguration general, ILogger logger)
+		{
+			int seconds = general.MouseCursorHideTimeInSeconds;
+			if (seconds is < 0 or > GeneralConfiguration.MaxMouseCursorHideTimeInSeconds) {
+				logger.LogWarning("Konfiguracija: General.{Key} je {Value}, a mora biti 0..{Max}: koristi se {Default}.",
+								  nameof(GeneralConfiguration.MouseCursorHideTimeInSeconds), seconds,
+								  GeneralConfiguration.MaxMouseCursorHideTimeInSeconds, GeneralConfiguration.DefaultMouseCursorHideTimeInSeconds);
+				seconds = GeneralConfiguration.DefaultMouseCursorHideTimeInSeconds;
+			}
+			if (seconds == 0) {
+				logger.LogInformation("Kursor miša: ne prikazuje se.");
+			}
+			else {
+				logger.LogInformation("Kursor miša: vidi se {Seconds} s posle pomeranja miša, dodir ga krije.", seconds);
+			}
+			return TimeSpan.FromSeconds(seconds);
 		}
 
 		private const string UnreadableConfiguration = "?";
