@@ -4,7 +4,7 @@ namespace TopPos.Release
 {
 	/// <summary>
 	/// Oznaka izdanja: ime foldera izdanja na Linux uređaju, red u spisku snimaka Agenta i verzija paketomata na serveru
-	/// (install.sh i publish.sh proveravaju isto; doc/deploy-linux.md).
+	/// (install.sh i publish.sh proveravaju isto; doc/info/deploy-linux.md).
 	/// </summary>
 	public static partial class ReleaseLabel
 	{

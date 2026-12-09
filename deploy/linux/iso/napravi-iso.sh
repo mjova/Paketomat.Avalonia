@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ISO za instalaciju paketomata bez pitanja (doc/deploy-linux.md): zvanični Debian netinst + preseed u initrd-u + lokalni
+# ISO za instalaciju paketomata bez pitanja (doc/info/deploy-linux.md): zvanični Debian netinst + preseed u initrd-u + lokalni
 # repozitorijum sa svim paketima kioska (instalacija ne preuzima ništa) + paket kioska. Jedino pitanje pri instalaciji je
 # potvrda brisanja diska. Konfiguracija mašine se daje posle prvog boot-a (podesi-kiosk.sh).
 #   deploy/linux/iso/napravi-iso.sh --paket Installer/deb/toppos-kiosk_<verzija>_amd64.deb

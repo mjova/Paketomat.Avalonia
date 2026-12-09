@@ -5,7 +5,7 @@
 #   sudo ./install.sh [--config <app-configuration.json>] [--kiosk-boot]
 # Bez --kiosk-boot: program, servis, korisnik i podešavanja su na mestu, ali se pri boot-u i dalje diže postojeći desktop;
 # servis se pokreće ručno (systemctl start toppos-kiosk). Sa --kiosk-boot: boot-mode.sh kiosk (multi-user.target sa
-# servisom, desktop se ne diže). Povratak: sudo /opt/toppos-kiosk/boot-mode.sh desktop (doc/deploy-linux.md).
+# servisom, desktop se ne diže). Povratak: sudo /opt/toppos-kiosk/boot-mode.sh desktop (doc/info/deploy-linux.md).
 # --deb: poziv iz postinst-a paketa toppos-kiosk (.deb omotač, tools/TopPos.Release): bez apt-get-a.
 # Servis se nikad ne gasi ni ne pokreće (pokrenut kiosk radi dalje iz svog izdanja do restarta). Izlaz: 0 = instalirano
 # (i ponovljena instalacija istog sadržaja), 1 = greška, 2 = argumenti, 3 = brava zauzeta (posle 120 s).
@@ -62,7 +62,7 @@ if [ "$deb" -eq 0 ]; then
 	# shellcheck disable=SC2046
 	DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(grep -v '^#' paketi.txt) "$icu"
 fi
-# Brava instalacije (dogovor sa Agentom, doc/deploy-linux.md „Izdanja, brava i snimak Agenta“): ista brava drži Agent dok
+# Brava instalacije (dogovor sa Agentom, doc/info/deploy-linux.md „Izdanja, brava i snimak Agenta“): ista brava drži Agent dok
 # pravi ili vraća snimak (i instalira izdanje), da snimak ne nastane usred instalacije. Folder je root 755, pa bravu ne
 # može da drži toppos. Za ceo tok, uključujući čišćenje.
 # Fajl brave samo za root (0600): ko može da ga otvori, može i da drži flock i blokira instalaciju i Agenta.
@@ -297,6 +297,6 @@ fi
 if [ "$kiosk_boot" -eq 1 ]; then
 	echo "Restart: systemctl reboot. Povratak na desktop: sudo $prefix/boot-mode.sh desktop."
 else
-	echo "Instalirano. Ručno pokretanje: systemctl start toppos-kiosk (prelazi na tty1 — ne pored desktopa na tty1, doc/deploy-linux.md)."
+	echo "Instalirano. Ručno pokretanje: systemctl start toppos-kiosk (prelazi na tty1 — ne pored desktopa na tty1, doc/info/deploy-linux.md)."
 fi
 echo "Izdanje $label u $release."

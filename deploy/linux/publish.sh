@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Paket kioska za Linux (doc/deploy-linux.md): Release, self-contained, bez trimovanja (Avalonia i Serilog konfiguracija
+# Paket kioska za Linux (doc/info/deploy-linux.md): Release, self-contained, bez trimovanja (Avalonia i Serilog konfiguracija
 # koriste refleksiju). Ishod: artifacts/toppos-kiosk-<verzija>-<rid>.tar.gz sa programom i fajlovima za instalaciju.
 # Konfiguracija mašine (app-configuration.json) ne ulazi u paket — daje se instalaciji (install.sh --config).
 # Upotreba: deploy/linux/publish.sh [--rid linux-x64|linux-arm64] [--version 4.0.0 | --release 4.0.3]

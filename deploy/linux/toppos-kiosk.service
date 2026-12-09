@@ -3,7 +3,7 @@
 # SIGTERM i SIGHUP svima odjednom (VM 10.11.2026: kiosk nije stigao do završnog upisa), a KillMode i SIGKILL posle
 # TimeoutStopSec servisa ne bi pogađali kiosk. Ovako su svi procesi u cgroup-u servisa.
 # Folderi: /etc/toppos-kiosk (konfiguracija, samo za čitanje), /var/lib/toppos-kiosk (stanje: status.lock, redovi
-# potvrda), /var/log/toppos-kiosk (logovi). doc/deploy-linux.md
+# potvrda), /var/log/toppos-kiosk (logovi). doc/info/deploy-linux.md
 [Unit]
 Description=TopPos kiosk paketomata
 # Pri gašenju sistema servis staje pre seatd-a (obrnut redosled od starta), pa cage ne gubi ekran dok kiosk završava.

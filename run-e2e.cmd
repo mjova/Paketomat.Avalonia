@@ -1,5 +1,5 @@
 @echo off
-REM E2E testovi (Windows): pravi kiosk nad simulatorima servera i paketomata, UI preko UI Automation (doc\e2e.md).
+REM E2E testovi (Windows): pravi kiosk nad simulatorima servera i paketomata, UI preko UI Automation (doc\info\e2e.md).
 REM Preduslovi: com0com parovi (skener COM18-COM19, POS COM20-COM21; za SerialControllerTests i kontroler vrata
 REM COM22-COM23, bez njega se ti testovi preskacu), otkljucan desktop, zatvorena razvojna instanca kioska.
 REM Tokom izvrsavanja ne dirati mis i tastaturu. Testovi sa pravim misem (RealMouse*) pomeraju mis.

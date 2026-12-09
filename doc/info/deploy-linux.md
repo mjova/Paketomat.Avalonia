@@ -402,7 +402,7 @@ Proba sa seatd-om na istom VM-u, 10.11.2026 (`844c542`):
 | `kill -9` kioska | novi Start za ~10 s |
 
 Bez korisničke sesije nema D-Bus-a, pa Avalonia beleži da AT-SPI i D-Bus nisu dostupni; kiosku to ne smeta. AT-SPI za
-E2E radi u desktop sesiji (`doc/e2e.md`).
+E2E radi u desktop sesiji (`doc/info/e2e.md`).
 
 ## Otvoreno (uređaj)
 

@@ -222,6 +222,6 @@ case "$answer" in
 	n|N|ne|NE) echo "Bez izmene režima. Kasnije: sudo $prefix/boot-mode.sh kiosk" ;;
 	*)
 		"$prefix/boot-mode.sh" kiosk
-		echo "Restart: sudo systemctl reboot. Povratak: sudo $prefix/boot-mode.sh desktop (doc/deploy-linux.md)."
+		echo "Restart: sudo systemctl reboot. Povratak: sudo $prefix/boot-mode.sh desktop (doc/info/deploy-linux.md)."
 		;;
 esac

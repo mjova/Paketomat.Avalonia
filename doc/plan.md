@@ -209,7 +209,7 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 
 ### F5 — Isporuka i operativa (3–4 nedelje)
 - [x] Samostalan `linux-x64` build, `.deb` (omotač izdanja, `postinst` → `install.sh --deb`) i tarball, systemd servis,
-      korisnik programa; izdanje za Windows i Linux jednom skriptom na Windows-u (`deploy/build-release.ps1`, `doc/release.md`)
+      korisnik programa; izdanje za Windows i Linux jednom skriptom na Windows-u (`deploy/build-release.ps1`, `doc/info/release.md`)
 - [x] Potpis i manifest izdanja sa oznakom OS-a (`platform`, `install.type`; potpisan manifest kao ServiceAgent) —
       dogovor sa Agentom 29.11.2026 (4c: server prima linux paketomat, `apt-get install --reinstall ./…deb`); `arch` za Linux
       (`Architecture` iz `.deb`-a) od 2.12.2026
@@ -218,7 +218,7 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       do Ready; čišćenje je sačuvalo izdanje iz snimka Agenta
 - [x] Vraćanje snimka Agenta na Kiosk4-Linux 29.11.2026: snimak sa starijim izdanjem, `ShutdownApplication` (0,2 s),
       `current` i konfiguracija iz snimka, novi PID potvrđen, kiosk do Ready; dpkg posle toga i dalje prijavljuje
-      poslednji paket (`doc/deploy-linux.md`)
+      poslednji paket (`doc/info/deploy-linux.md`)
 - [x] Nadogradnja i vraćanje čuvaju redove potvrda i stanje (2.12.2026, analiza koda): redovi su u folderu stanja
       (`/var/lib/toppos-kiosk`), van izdanja; `install.sh` ga ne menja, snimak Agenta ga ne snima ni ne vraća
       (`LinuxKioskSnapshots.DefaultFiles`), pa je nadogradnja za red isto što i restart — pokriva E2E
@@ -234,13 +234,13 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       E2E `4.0.0-proba6-idle` na Kiosk4 30.11.2026: u Idle bez kontrolera restart, stop i deinstalacija prošli bez Force
 - [x] Detekcija uređaja za tehničara (zahtev korisnika 1.12.2026): `TopPos.Kiosk --detect` / `detect.sh [--write]` — POS,
       skener, serijski (Serial, SerialDailyExpress) i mrežni kontroleri (NCU16L/NCU24L iza BU: UDP, web interfejs, radni
-      port), samo upiti za čitanje; upis u konfiguraciju atomski, pod bravom instalacije (`doc/deploy-linux.md`). E2E na
+      port), samo upiti za čitanje; upis u konfiguraciju atomski, pod bravom instalacije (`doc/info/deploy-linux.md`). E2E na
       Kiosk3 sa simulatorima 1.12.2026; na pravom hardveru (POS, skener, BU) još nije probano. `--controller-type` (zahtev
       Agenta, odluka korisnika 3.12.2026: model bira operater u portalu): proba samo izabranog modela, upis bez
       `Locker.ControllerType`; Agent poziva `detect.sh --write --json` (komanda `detect-devices`)
 - [x] Čuvar ekrana (odluka korisnika 7.12.2026, umesto ODL-066 — zasebnog programa sa `swayidle` i servisom
       `toppos-screensaver`): sloj u glavnom prozoru kiosk-a, sekcija `ScreenSaver` u `app-configuration.json`
-      (`doc/deploy-linux.md`). Pali se samo dok je kiosk slobodan (Idle, Start; i kad paketomat nije u funkciji i dok
+      (`doc/info/deploy-linux.md`). Pali se samo dok je kiosk slobodan (Idle, Start; i kad paketomat nije u funkciji i dok
       čeka konfiguraciju); gase ga dodir, taster, barkod i promena stanja; prvi dodir ne stiže do kiosk-a. Gašenje ekrana
       nije planirano. E2E `ScreenSaverTests` na Kiosk3-Linux (.63, cage, uinput dodir) 7.12.2026: prvi dodir ne
       pokreće tok; CPU kiosk-a ~9,5 % jezgra i sa čuvarom i bez njega. Izgled (VMware konzola) korisnik potvrdio 7.12.2026
@@ -275,7 +275,7 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       192.168.0.74 2.12.2026: 4.0.3 + agent 1.4.27 + RustDesk 1.5.3, instalacija i podešavanje kroz portal prošli. Rezerva
       `WLR_RENDERER=pixman` (`fedd363`) na tom VM-u nije bila potrebna (proverena lažnim cage-om)
 - [x] Deinstalacija (dogovor sa Agentom 29.11.2026): `/opt/toppos-kiosk/uninstall.sh`, konfiguracija i stanje ostaju,
-      zavisnosti `apt-mark manual` (`doc/deploy-linux.md`); E2E kroz portal i Agenta 1.4.21 na Kiosk4 30.11.2026 prošao
+      zavisnosti `apt-mark manual` (`doc/info/deploy-linux.md`); E2E kroz portal i Agenta 1.4.21 na Kiosk4 30.11.2026 prošao
       (`uninstall.sh` OK, izlaz kiosk-a 0,2 s)
 
 ### F6 — Pilot (2–3 nedelje)
@@ -303,7 +303,7 @@ Linux — izmene u v4 (plan).md`); redosled bira v4. Odgovori korisnika 1.12.202
 - **Izdanje i dalje sa Windows mašine** (`deploy/build-release.ps1`, Git Bash za `publish.sh`), samo bez Windows paketa.
 
 Stavke (pregled; proveriti pre rada):
-- [ ] Dokumenti: `AGENTS.md`, `CLAUDE.md`, `README.md`, `doc/release.md`, `doc/e2e.md` — samo Linux
+- [ ] Dokumenti: `AGENTS.md`, `CLAUDE.md`, `README.md`, `doc/info/release.md`, `doc/info/e2e.md` — samo Linux
 - [ ] Izdanje: `deploy/windows/` obrisati; `build-release.ps1` bez Windows grane (`-SkipWindows` ukinut);
       `tools/TopPos.Release` samo `linux`
 - [ ] Platformski sloj: `src/TopPos.Platform/Windows/*` i Windows grane u `PlatformServices` (sloj ostaje); `System.IO.Ports`

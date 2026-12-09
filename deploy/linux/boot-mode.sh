@@ -5,7 +5,7 @@
 #   desktop: graphical.target (ako postoji display manager, inače multi-user.target), toppos-kiosk isključen
 #   sudo /opt/toppos-kiosk/boot-mode.sh kiosk|desktop [--now]
 # Važi od sledećeg boot-a; sa --now odmah (systemctl isolate: zaustavlja sve što novi cilj ne traži, npr. desktop sesiju).
-# Hitan izlaz bez terminala (cage ne dozvoljava prelazak na drugi VT): doc/deploy-linux.md, GRUB parametri
+# Hitan izlaz bez terminala (cage ne dozvoljava prelazak na drugi VT): doc/info/deploy-linux.md, GRUB parametri
 # systemd.mask=toppos-kiosk.service systemd.unit=graphical.target.
 set -euo pipefail
 

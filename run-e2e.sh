@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E2E testovi (Linux): pravi kiosk nad simulatorima servera i paketomata, UI preko AT-SPI (doc/e2e.md).
+# E2E testovi (Linux): pravi kiosk nad simulatorima servera i paketomata, UI preko AT-SPI (doc/info/e2e.md).
 # Preduslovi: grafička sesija (X11 ili Wayland) sa D-Bus sesijom, zatvorena razvojna instanca kioska, ~2 GB slobodno u
 # /tmp (sandbox testa ~0,6 GB; prošao test ga briše). Serijski uređaji idu preko pty parova simulatora (bez com0com-a).
 # Testovi sa pravim mišem (RealMouse*) se na Linuxu preskaču. Komande Agenta traže tools/install-e2e-agent-client.sh (jednom,

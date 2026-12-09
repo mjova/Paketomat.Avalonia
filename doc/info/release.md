@@ -53,7 +53,7 @@ ključem `deploy/paketomat-signing.pub` po pravilima servera i agenta (`TopPos.R
 ## Linux: `.deb` omotač
 
 `toppos-kiosk_<ver>_amd64.deb` nosi izdanje iz `publish.sh --release` u `/usr/lib/toppos-kiosk/paket/`; `postinst`
-ga instalira sa `install.sh --deb` (releases/current, brava, čišćenje — `doc/deploy-linux.md`). Zato dpkg ne briše
+ga instalira sa `install.sh --deb` (releases/current, brava, čišćenje — `doc/info/deploy-linux.md`). Zato dpkg ne briše
 stara izdanja (vraćanje promenom linka, snimci Agenta), a zavisnosti (`paketi.txt` + `libicu76 | libicu74 | libicu72`)
 rešava apt iz `Depends`. `install.sh --deb` ne zove apt-get i ne gasi ni ne pokreće servis. Uklanjanje paketa briše
 samo `/usr/lib/toppos-kiosk/paket/`; izdanja, konfiguracija i jedinica ostaju (deinstalacija: `/opt/toppos-kiosk/uninstall.sh`).
@@ -87,6 +87,6 @@ privremenom folderu i u `Installer\` se objavljuju tek kad su svi provereni; neu
 - `install.sh` nije transakcioni: jedinica i konfiguracija (`--config`) se zamenjuju pre `current`; ako aktivacija
   padne, staro izdanje radi sa novom jedinicom. Agentov snimak pre nadogradnje to vraća (4c); ručno: ponoviti instalaciju.
 - Samo `apt-get remove toppos-kiosk` ostavlja kiosk uključen (izdanja i jedinica su van paketa), a `apt autoremove` posle
-  toga može da ukloni zavisnosti. Deinstalacija je `/opt/toppos-kiosk/uninstall.sh` (`doc/deploy-linux.md`), koja pre
+  toga može da ukloni zavisnosti. Deinstalacija je `/opt/toppos-kiosk/uninstall.sh` (`doc/info/deploy-linux.md`), koja pre
   uklanjanja paketa označi njegove zavisnosti kao ručno instalirane (`apt-mark manual`).
 - `linux-arm64` (`--arch arm64`): alat ga podržava, skripta pravi samo `amd64`.
