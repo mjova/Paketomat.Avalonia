@@ -52,7 +52,7 @@ namespace TopPos.Kiosk
 			return Task.FromResult(true);
 		}
 
-		public async ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?)> Sale(
+		public async ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?, string?)> Sale(
 			decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler, CancellationToken cancellationToken)
 		{
 			var scenario = Scenario;   // stabilno tokom jedne transakcije (može se promeniti F10 hotkey-om)
@@ -78,24 +78,24 @@ namespace TopPos.Kiosk
 						// Korisnik prekinuo na terminalu — ista poruka koju pravi terminal pošalje pre prekida.
 						await Emit(PosClient.CanceledByUserMessage).ConfigureAwait(false);   // "PREKINUTO"
 						_logger?.LogInformation($"{nameof(SimulatedPosClient)}: Sale -> TransactionCanceled (korisnik prekinuo).");
-						return (ResponseCodes.TransactionCanceled, TransactionFlagCodes.NotValidValue, null, null);
+						return (ResponseCodes.TransactionCanceled, TransactionFlagCodes.NotValidValue, null, null, null);
 
 					case PosSimulatorScenario.Refuse:
 						// Banka odbila naplatu.
 						_logger?.LogInformation($"{nameof(SimulatedPosClient)}: Sale -> Success/TransactionRefused (banka odbila).");
-						return (ResponseCodes.Success, TransactionFlagCodes.TransactionRefused, null, null);
+						return (ResponseCodes.Success, TransactionFlagCodes.TransactionRefused, null, null, null);
 
 					case PosSimulatorScenario.Error:
 						// Greška u radu terminala / nedostupan.
 						_logger?.LogInformation($"{nameof(SimulatedPosClient)}: Sale -> PosError (greška terminala).");
-						return (ResponseCodes.PosError, TransactionFlagCodes.NotValidValue, null, null);
+						return (ResponseCodes.PosError, TransactionFlagCodes.NotValidValue, null, null, null);
 
 					case PosSimulatorScenario.Timeout:
 						// Dugačka "obrada" pa timeout — za testiranje sporog terminala i Home-dugme race-a.
 						await Emit("MOLIM SACEKAJ").ConfigureAwait(false);
 						await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
 						_logger?.LogInformation($"{nameof(SimulatedPosClient)}: Sale -> FunctionTimeout.");
-						return (ResponseCodes.FunctionTimeout, TransactionFlagCodes.NotValidValue, null, null);
+						return (ResponseCodes.FunctionTimeout, TransactionFlagCodes.NotValidValue, null, null, null);
 
 					case PosSimulatorScenario.Throw:
 						// Neočekivan izuzetak iz IPosClient-a — za proveru da kiosk ne ostane zaglavljen na ekranu plaćanja.
@@ -109,13 +109,13 @@ namespace TopPos.Kiosk
 						var txNumber = (++_transactionCounter).ToString("D6");
 						const string tid = "SIMUL001";
 						_logger?.LogInformation($"{nameof(SimulatedPosClient)}: Sale -> Success/Approved (txNum={txNumber}, tid={tid}).");
-						return (ResponseCodes.Success, TransactionFlagCodes.TransactionAcceptedWithAuthorization, txNumber, tid);
+						return (ResponseCodes.Success, TransactionFlagCodes.TransactionAcceptedWithAuthorization, txNumber, tid, $"A{txNumber}");
 				}
 			}
 			catch (OperationCanceledException) {
 				// Otkazano spolja (cancellation token) — tretiramo kao prekid transakcije.
 				_logger?.LogInformation($"{nameof(SimulatedPosClient)}: Sale otkazan (CancellationToken) -> TransactionCanceled.");
-				return (ResponseCodes.TransactionCanceled, TransactionFlagCodes.NotValidValue, null, null);
+				return (ResponseCodes.TransactionCanceled, TransactionFlagCodes.NotValidValue, null, null, null);
 			}
 		}
 	}

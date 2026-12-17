@@ -39,9 +39,11 @@ namespace TopPos.Kiosk.Tests
 				new TopPosServiceConfiguration { BaseUrl = baseUrl, PathPrefix = "api", RequestTimeout = 1500, DisableHeartbeats = true },
 				"111", null, CancellationToken.None);
 			PaymentConfirmationFile = Path.Combine(directory, "PaymentConfirmations.json");
+			UnrecordedPayments = new UnrecordedPaymentOutbox(Path.Combine(directory, "UnrecordedPayments.json"), "941", TimeSpan.FromMinutes(30),
+															 Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
 			PaymentConfirmationSender = new PaymentConfirmationSender(
 				new PaymentConfirmationSenderConfiguration { PaymentConfirmationFilename = PaymentConfirmationFile, ProcessingDelayInMilliseconds = 600_000 },
-				ServiceClient, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+				ServiceClient, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, UnrecordedPayments);
 			BarcodeScannerClient = new BarcodeScannerClient(Configuration.BarcodeScanner, null, CancellationToken.None);
 			PosClient = pos;
 			LanguageManager = new LanguageManager(null);
@@ -57,6 +59,7 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		public string PaymentConfirmationFile { get; }
+		public UnrecordedPaymentOutbox UnrecordedPayments { get; }
 		public IEnumerable<string> Messages => _messages.Select(m => m.Item1);
 		public IEnumerable<(string, MessageType)> MessagesWithType => _messages;
 		/// <summary>Stranice redom kojim ih je aktivator prikazao.</summary>

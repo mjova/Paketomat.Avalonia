@@ -111,6 +111,7 @@
     "RecipientPaymentPage.POSTerminalError": "POS terminal error",
     "RecipientPaymentPage.PaymentConfirmationError.Unrecoverable": "Payment confirmation failed. Please call customer service.",
     "RecipientPaymentPage.PaymentConfirmationError.Recoverable": "Payment succeeded, but the confirmation failed. Please retry the pickup in 2 minutes.",
+    "RecipientPaymentPage.PaymentPendingConfirmation": "Payment for this parcel has been received and is awaiting confirmation. Please try again later or call customer service.",
     "RecipientPaymentPage.PaymentRefused": "Payment refused",
     "RecipientPaymentPage.PaymentFailed": "Payment failed",
     "PosTerminalMessage.PROVUCI/UBACI KARTICU": "Tap or insert your payment card.",

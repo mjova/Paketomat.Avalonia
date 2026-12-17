@@ -157,7 +157,7 @@ namespace TopPos.Kiosk.Tests
 
 			public Task<bool> CheckPresence(CancellationToken cancellationToken) => Presence(cancellationToken);
 
-			public ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?)> Sale(decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler,
+			public ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?, string?)> Sale(decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler,
 																							CancellationToken cancellationToken)
 				=> throw new NotSupportedException();
 		}

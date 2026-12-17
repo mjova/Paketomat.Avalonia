@@ -15,6 +15,22 @@ namespace TopPos.Kiosk.Tests
 	/// </summary>
 	public class KioskStatusSourceTests
 	{
+		/// <summary>Broj neevidentiranih uplata je deo statusa: promena daje novu reviziju (StatusChanged za Agenta).</summary>
+		[Fact]
+		public void Unrecorded_payments_count_is_part_of_status()
+		{
+			var source = new KioskStatusSource("111", null);
+			Assert.Null(source.ToContract(source.Current).UnrecordedPayments);
+			var revision = source.Current.Revision;
+
+			source.SetUnrecordedPayments(2);
+			Assert.Equal(revision + 1, source.Current.Revision);
+			Assert.Equal(2, source.ToContract(source.Current).UnrecordedPayments);
+
+			source.SetUnrecordedPayments(2);
+			Assert.Equal(revision + 1, source.Current.Revision);
+		}
+
 		[Fact]
 		public void Initial_snapshot_is_idle_free_unknown_and_initializing()
 		{

@@ -165,5 +165,12 @@ namespace TopPos.Agent.Contracts
 
 		/// <summary><see cref="CannotAcceptReasons"/>; <c>null</c> kad je <see cref="CanAcceptOpenDoor"/>=true.</summary>
 		public string? CannotAcceptReason { get; set; }
+
+		/// <summary>
+		/// Broj stavki u redu neevidentiranih uplata (<see cref="AgentCommands.GetUnrecordedPayments"/>); <c>null</c> kad kiosk
+		/// red nema. Prelaz stavke u <see cref="UnrecordedPayment.Final"/> ili <see cref="UnrecordedPayment.Resolved"/> broj ne
+		/// menja, pa ga Agent ne vidi iz statusa.
+		/// </summary>
+		public int? UnrecordedPayments { get; set; }
 	}
 }

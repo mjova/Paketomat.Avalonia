@@ -489,7 +489,10 @@ lažnim hostom, `ViewRenderTests` za nove stranice, Codex pregled (1–2 prolaza
   `ShutdownApplication.md` (v2, još nije urađeno): tabela „Stanje kioska“ — `Idle` uz `Ready` ide na rezervaciju, `NotReady`
   samo `Initializing`; rezervacija i u Idle. Upozorenja build-a (30.11.2026, isti kod u v2): `IAsyncCommand.Execution`
   nullable, nekorišćeno `valid` u ECR porukama, `PosClient` podsekcije POS-a proverene u konstruktoru i null poruka ECR-a
-  se ne prikazuje, `LockerStatusUpdater` bez `.Value`, nekorišćen `JsonSerializationOptions` (PenPos).
+  se ne prikazuje, `LockerStatusUpdater` bez `.Value`, nekorišćen `JsonSerializationOptions` (PenPos). Zaštita od duple
+  naplate (17.12.2026, RSBG-DE-Test111): pre upita za iznos i pre POS naplate provera da li za isti kod (poređenje kao
+  broj) čeka nepotvrđena uplata u redu potvrda — tada poruka i Start, bez naplate; autorizacioni kod sa POS-a uz uplatu.
+  Red neevidentiranih uplata za Agenta je samo v4 (ugovor `UnrecordedPayments.md`).
 - Iz F0, i dalje otvoreno: testovi iz v2 koji zavise od WPF `Dispatcher`-a (`OpenDoorOnceTests`, `NcuStaleResponseTests`,
   `LockControllerShutdownTests`, `KioskStatusSourceTests`).
 

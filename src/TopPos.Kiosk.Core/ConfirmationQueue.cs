@@ -52,6 +52,7 @@ namespace TopPos.Kiosk
 		private readonly TimeSpan _pollInterval;
 		private readonly Func<T, CancellationToken, Task<ConfirmationSendResult>> _send;
 		private readonly Func<T, string> _describe;
+		private readonly Action<T>? _expired;
 		private readonly ILogger _logger;
 		private readonly List<T> _pending = new();
 		private readonly SemaphoreSlim _listLock = new(1, 1);
@@ -72,8 +73,10 @@ namespace TopPos.Kiosk
 		/// <param name="pollInterval">Pauza kad je red prazan i posle prolazne greške.</param>
 		/// <param name="send">Jedno slanje potvrde serveru.</param>
 		/// <param name="describe">Opis zapisa za log.</param>
+		/// <param name="expired">Zapis uklonjen posle <see cref="MaxPendingAge"/>; poziva se pod lock-om reda, kratak i bez izuzetka.</param>
 		public ConfirmationQueue(string name, string kind, string path, TimeSpan pollInterval,
-								Func<T, CancellationToken, Task<ConfirmationSendResult>> send, Func<T, string> describe, ILogger logger)
+								Func<T, CancellationToken, Task<ConfirmationSendResult>> send, Func<T, string> describe, ILogger logger,
+								Action<T>? expired = null)
 		{
 			_name = name;
 			_kind = kind;
@@ -82,6 +85,7 @@ namespace TopPos.Kiosk
 			_pollInterval = pollInterval;
 			_send = send ?? throw new ArgumentNullException(nameof(send));
 			_describe = describe ?? throw new ArgumentNullException(nameof(describe));
+			_expired = expired;
 			_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
 			_ = LoadFromFile(_ctsLoading.Token)
@@ -122,6 +126,20 @@ namespace TopPos.Kiosk
 			catch (Exception ex) {
 				_logger.LogError(ex, $"{_name}.{nameof(Add)}: exception");
 				return false;
+			}
+		}
+
+		/// <summary>Da li u redu postoji zapis koji zadovoljava uslov; čeka kraj učitavanja fajla pri startu.</summary>
+		public async Task<bool> Any(Func<T, bool> predicate)
+		{
+			ArgumentNullException.ThrowIfNull(predicate);
+			await _tcsLoadingCompleted.Task.ConfigureAwait(false);
+			await _listLock.WaitAsync().ConfigureAwait(false);
+			try {
+				return _pending.Any(predicate);
+			}
+			finally {
+				_listLock.Release();
 			}
 		}
 
@@ -283,6 +301,12 @@ namespace TopPos.Kiosk
 			foreach (var confirmation in expired) {
 				_pending.Remove(confirmation);
 				_logger.LogError($"{_name}: {_describe(confirmation)} uklonjena iz liste za slanje jer nije potvrdjena ni posle {MaxPendingAge.TotalHours} h.");
+				try {
+					_expired?.Invoke(confirmation);
+				}
+				catch (Exception ex) {
+					_logger.LogError(ex, $"{_name}: obrada isteklog zapisa nije uspela");
+				}
 			}
 			await SaveToFile().ConfigureAwait(false);
 		}

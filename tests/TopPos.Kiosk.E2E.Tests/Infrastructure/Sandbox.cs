@@ -21,6 +21,8 @@ namespace TopPos.E2E.Tests.Infrastructure
 			"PaymentConfirmation.json.tmp",
 			"ServerConfirmations.json",
 			"ServerConfirmations.json.tmp",
+			"UnrecordedPayments.json",
+			"UnrecordedPayments.json.tmp",
 			"status.lock",
 			"status.lock.tmp",
 			"app-configuration.json",

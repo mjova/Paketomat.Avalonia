@@ -54,7 +54,7 @@ namespace TopPos.Kiosk.Tests
 			return host;
 		}
 
-		private static FakePos Approved() => new() { SaleResult = (ResponseCodes.Success, TransactionFlagCodes.TransactionAcceptedWithAuthorization, "000041", "SIMUL001") };
+		private static FakePos Approved() => new() { SaleResult = (ResponseCodes.Success, TransactionFlagCodes.TransactionAcceptedWithAuthorization, "000041", "SIMUL001", "A41") };
 
 		[Fact]
 		public async Task Unavailable_terminal_declines_with_terminal_error()
@@ -70,7 +70,7 @@ namespace TopPos.Kiosk.Tests
 		[Fact]
 		public async Task Canceled_on_terminal_shows_information_and_declines()
 		{
-			var host = await RunPayment(new FakePos { SaleResult = (ResponseCodes.TransactionCanceled, TransactionFlagCodes.NotValidValue, null, null) });
+			var host = await RunPayment(new FakePos { SaleResult = (ResponseCodes.TransactionCanceled, TransactionFlagCodes.NotValidValue, null, null, null) });
 
 			Assert.Equal((CanceledByUserMessage, MessageType.Information), Assert.Single(host.MessagesWithType));
 			Assert.Equal(S.Start, host.WorkflowMachine.State);
@@ -82,7 +82,7 @@ namespace TopPos.Kiosk.Tests
 		[InlineData(ResponseCodes.FunctionTimeout)]
 		public async Task Terminal_failure_declines_with_terminal_error(ResponseCodes status)
 		{
-			var host = await RunPayment(new FakePos { SaleResult = (status, TransactionFlagCodes.NotValidValue, null, null) });
+			var host = await RunPayment(new FakePos { SaleResult = (status, TransactionFlagCodes.NotValidValue, null, null, null) });
 
 			Assert.Equal("RecipientPaymentPage.POSTerminalError", Assert.Single(host.Messages));
 			Assert.Equal(S.Start, host.WorkflowMachine.State);
@@ -94,7 +94,7 @@ namespace TopPos.Kiosk.Tests
 		[InlineData(TransactionFlagCodes.CommError, "RecipientPaymentPage.PaymentFailed")]
 		public async Task Unsuccessful_transaction_declines_without_confirmation(TransactionFlagCodes flag, string message)
 		{
-			var host = await RunPayment(new FakePos { SaleResult = (ResponseCodes.Success, flag, null, null) });
+			var host = await RunPayment(new FakePos { SaleResult = (ResponseCodes.Success, flag, null, null, null) });
 
 			Assert.Equal(message, Assert.Single(host.Messages));
 			Assert.Equal(S.Start, host.WorkflowMachine.State);
@@ -114,6 +114,7 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(DoorNumber, host.WorkflowContext.RecipientPackageDoorNumber);
 			Assert.Contains(_server.Requests, r => r.RequestLine.Contains(nameof(PotvrdaPlacanja)));
 			Assert.False(File.Exists(host.PaymentConfirmationFile));
+			Assert.Equal(0, host.UnrecordedPayments.Count);
 		}
 
 		/// <summary>Polly ponovio POST posle izgubljenog odgovora: server je uplatu već evidentirao — nastavlja se kao posle potvrde.</summary>
@@ -137,7 +138,99 @@ namespace TopPos.Kiosk.Tests
 
 			Assert.Equal("RecipientPaymentPage.PaymentConfirmationError.Recoverable", Assert.Single(host.Messages));
 			Assert.Equal(S.Start, host.WorkflowMachine.State);
-			Assert.Contains("000041", File.ReadAllText(host.PaymentConfirmationFile));
+			var queued = File.ReadAllText(host.PaymentConfirmationFile);
+			Assert.Contains("000041", queued);
+			Assert.Contains("A41", queued);		// autorizacioni kod sa POS-a, za povraćaj
+		}
+
+		/// <summary>
+		/// Uplata za isti paket već čeka potvrdu servera: kupac ne sme biti naplaćen ponovo (RSBG-DE-Test111, 16.12.2026 —
+		/// posle neuspele potvrde kupac je platio još jednom).
+		/// </summary>
+		[Fact]
+		public async Task Pending_payment_for_same_code_blocks_new_sale()
+		{
+			Server((HttpStatusCode.Unauthorized, Error("Neispravno korisničko ime ili lozinka")));
+			var pos = Approved();
+			var host = await RunPayment(pos);
+			Assert.Equal(1, pos.Sales);
+			var confirmations = _server.Requests.Count(r => r.RequestLine.Contains(nameof(PotvrdaPlacanja)));
+
+			await DriveToPayment(host);
+			await new RecipientFlowActivator(host).GoToRecipientPaymentPage();
+
+			Assert.Equal(1, pos.Sales);
+			Assert.Equal(new[] { "RecipientPaymentPage.PaymentConfirmationError.Recoverable", "RecipientPaymentPage.PaymentPendingConfirmation" }, host.Messages);
+			Assert.Equal(S.Start, host.WorkflowMachine.State);
+			Assert.Equal(confirmations, _server.Requests.Count(r => r.RequestLine.Contains(nameof(PotvrdaPlacanja))));
+		}
+
+		/// <summary>
+		/// Provera pre upita za iznos (Codex): da je samo na ekranu plaćanja, red bi mogao da pošalje potvrdu između odgovora
+		/// servera i naplate, pa bi kupac platio zastareli iznos još jednom. Kod sa vodećom nulom je isti paket (serveru ide broj).
+		/// </summary>
+		[Theory]
+		[InlineData(UnlockCode)]
+		[InlineData("0" + UnlockCode)]
+		public async Task Pending_payment_blocks_before_server_validation(string enteredCode)
+		{
+			Server((HttpStatusCode.Unauthorized, Error("Neispravno korisničko ime ili lozinka")));
+			var pos = Approved();
+			var host = await RunPayment(pos);
+			var requests = _server.Requests.Count;
+
+			var m = host.WorkflowMachine;
+			await m.FireAsync(T.Reset);
+			await m.FireAsync(T.RecipientPickupRequested);
+			await m.FireAsync(m.RecipientCodeAccepted, enteredCode);
+			await m.FireAsync(m.RecipientPhoneEntered, "0641234567");
+			host.WorkflowContext.UnlockCode = enteredCode;
+			host.WorkflowContext.RecipientPhoneNumber = "0641234567";
+			Assert.Equal(S.RecipientValidating, m.State);
+			await new RecipientFlowActivator(host).ValidateRecipientAndRoute();
+
+			Assert.Equal("RecipientPaymentPage.PaymentPendingConfirmation", host.Messages.Last());
+			Assert.NotEqual(S.RecipientPayment, m.State);
+			Assert.Equal(requests, _server.Requests.Count);		// server se ni ne pita za iznos
+			Assert.Equal(1, pos.Sales);
+		}
+
+		/// <summary>
+		/// Server je potvrdu trajno odbio (RSBG-DE-Test111: „paket je istekao“), a Agent prijavu još nije preuzeo: nova naplata
+		/// istog paketa se ne pokreće — naplaćeno je, a ishod nije razrešen.
+		/// </summary>
+		[Fact]
+		public async Task Rejected_unrecorded_payment_blocks_new_sale_until_acknowledged()
+		{
+			Server((HttpStatusCode.BadRequest, Error("Paket je istekao")));
+			var pos = Approved();
+			var host = await RunPayment(pos);
+			Assert.Single(host.UnrecordedPayments.Get(50));
+
+			await DriveToPayment(host);
+			await new RecipientFlowActivator(host).GoToRecipientPaymentPage();
+			Assert.Equal(1, pos.Sales);
+			Assert.Equal("RecipientPaymentPage.PaymentPendingConfirmation", host.Messages.Last());
+
+			host.UnrecordedPayments.Ack(host.UnrecordedPayments.Get(50).Select(i => i.Id));
+			await DriveToPayment(host);
+			await new RecipientFlowActivator(host).GoToRecipientPaymentPage();
+			Assert.Equal(2, pos.Sales);
+		}
+
+		/// <summary>Uplata koja čeka potvrdu ne blokira naplatu drugog paketa.</summary>
+		[Fact]
+		public async Task Pending_payment_does_not_block_other_code()
+		{
+			Server((HttpStatusCode.Unauthorized, Error("Neispravno korisničko ime ili lozinka")));
+			var pos = Approved();
+			var host = await RunPayment(pos);
+
+			await DriveToPayment(host, "654321");
+			await new RecipientFlowActivator(host).GoToRecipientPaymentPage();
+
+			Assert.Equal(2, pos.Sales);
+			Assert.DoesNotContain("RecipientPaymentPage.PaymentPendingConfirmation", host.Messages);
 		}
 
 		/// <summary>Server je odbio potvrdu (ne ponavlja se): bez reda, kupac dobija „pozovite podršku“.</summary>
@@ -150,6 +243,12 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal("RecipientPaymentPage.PaymentConfirmationError.Unrecoverable", Assert.Single(host.Messages));
 			Assert.Equal(S.Start, host.WorkflowMachine.State);
 			Assert.False(File.Exists(host.PaymentConfirmationFile));
+			// kartica je naplaćena, a server uplatu nema: ide Agentu (povraćaj)
+			var unrecorded = Assert.Single(host.UnrecordedPayments.Get(50));
+			Assert.True(unrecorded.Final);
+			Assert.Equal("000041", unrecorded.TransactionId);
+			Assert.Equal("A41", unrecorded.AuthorizationCode);
+			Assert.Equal(400, unrecorded.ServerStatus);
 		}
 
 		/// <summary>Uplata potvrđena, a dodela vrata nije uspela: poruka servera, pri ponovnom unosu kupac ne plaća ponovo.</summary>
@@ -179,13 +278,13 @@ namespace TopPos.Kiosk.Tests
 		{
 			public bool IsConnected { get; set; } = true;
 			public bool Presence { get; init; } = true;
-			public (ResponseCodes, TransactionFlagCodes, string?, string?) SaleResult { get; init; }
+			public (ResponseCodes, TransactionFlagCodes, string?, string?, string?) SaleResult { get; init; }
 			public Exception? SaleException { get; init; }
 			public int Sales { get; private set; }
 
 			public Task<bool> CheckPresence(CancellationToken cancellationToken) => Task.FromResult(Presence);
 
-			public ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?)> Sale(decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler,
+			public ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?, string?)> Sale(decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler,
 																							CancellationToken cancellationToken)
 			{
 				Sales++;
@@ -197,14 +296,14 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		/// <summary>Start → šifra → telefon → provera → plaćanje, sa iznosom i šifrom u kontekstu (kao posle provere na serveru).</summary>
-		private static async Task DriveToPayment(FakeWorkflowHost host)
+		private static async Task DriveToPayment(FakeWorkflowHost host, string unlockCode = UnlockCode)
 		{
 			var m = host.WorkflowMachine;
 			await m.FireAsync(T.Reset);
 			await m.FireAsync(T.RecipientPickupRequested);
-			await m.FireAsync(m.RecipientCodeAccepted, UnlockCode);
+			await m.FireAsync(m.RecipientCodeAccepted, unlockCode);
 			await m.FireAsync(m.RecipientPhoneEntered, "0641234567");
-			host.WorkflowContext.UnlockCode = UnlockCode;
+			host.WorkflowContext.UnlockCode = unlockCode;
 			host.WorkflowContext.RecipientPhoneNumber = "0641234567";
 			host.WorkflowContext.PaymentAmount = 350.50m;
 			await m.FireAsync(T.RecipientPaymentRequired);

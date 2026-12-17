@@ -228,7 +228,12 @@ namespace TopPos.Kiosk.ViewModels
 
 			_doorWatcher.StatusUpdateHandler = _lockerStatusUpdater.UpdateStatuses;
 
-			_paymentConfirmationSender = new PaymentConfirmationSender(_configuration.PaymentConfirmationSender, _serviceClient, _logger!);
+			var paymentConfirmation = _configuration.PaymentConfirmationSender;
+			var unrecordedPayments = new UnrecordedPaymentOutbox(paymentConfirmation.UnrecordedPaymentsFilename,
+																 _configuration.PosTerminal?.InputV2?.AmountCurrency,
+																 TimeSpan.FromMinutes(Math.Max(1, paymentConfirmation.UnrecordedPaymentWarningMinutes)),
+																 _logger!);
+			_paymentConfirmationSender = new PaymentConfirmationSender(paymentConfirmation, _serviceClient, _logger!, unrecordedPayments);
 			_serverConfirmationSender = new ServerConfirmationSender(_configuration.ServerConfirmationSender, _serviceClient, _logger!);
 
 			this.IsBarcodeScannerOutOfOrder = !_configuration.General.IsBarcodeScannerAvailable;    // initial state, might change later
@@ -969,6 +974,9 @@ namespace TopPos.Kiosk.ViewModels
 		/// Veza servisne sesije Agenta sa workflow-om i DoorWatcher-om. Registruje OnEntry za <see cref="WorkflowState.RemoteService"/>,
 		/// pa se pravi jednom, pri startu.
 		/// </summary>
+		/// <summary>Red neevidentiranih uplata za Agenta (<see cref="UnrecordedPaymentOutbox"/>).</summary>
+		public UnrecordedPaymentOutbox? UnrecordedPayments => _paymentConfirmationSender.UnrecordedPayments;
+
 		public IRemoteServiceHost CreateRemoteServiceHost()
 			=> new WorkflowRemoteServiceHost(_workflowMachine, _coordinator, _doorWatcher.GetUnavailableModules, PauseDoorWatcherAsync, _logger,
 											 _remoteServiceActivator.GoToRemoteServicePage);

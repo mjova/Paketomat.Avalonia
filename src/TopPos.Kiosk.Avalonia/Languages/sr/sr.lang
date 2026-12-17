@@ -111,6 +111,7 @@
     "RecipientPaymentPage.POSTerminalError": "Greška u radu POS terminala",
     "RecipientPaymentPage.PaymentConfirmationError.Unrecoverable": "Potvrda plaćanja nije uspela. Pozovite tehničku podršku.",
     "RecipientPaymentPage.PaymentConfirmationError.Recoverable": "Plaćanje je evidentirano, ali potvrda plaćanja nije uspela. Pokušajte proceduru ponovo za 2 minuta.",
+    "RecipientPaymentPage.PaymentPendingConfirmation": "Uplata za ovaj paket je primljena i čeka potvrdu. Pokušajte ponovo kasnije ili pozovite tehničku podršku.",
     "RecipientPaymentPage.PaymentRefused": "Transakcija je odbijena",
     "RecipientPaymentPage.PaymentFailed": "Transakcija nije uspela",
     "PosTerminalMessage.PROVUCI/UBACI KARTICU": "Provuci ili ubaci platnu karticu.",

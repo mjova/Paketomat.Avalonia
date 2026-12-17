@@ -350,12 +350,13 @@ namespace TopPos.Kiosk
 			EcrPort.RawdataEvent -= RawdataEventHandler;
 		}
 
-		public async ValueTask<(PosClient.ResponseCodes, TransactionFlagCodes, string?, string?)> DoTransaction(TransactionType type, decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler, CancellationToken cancellationToken)
+		public async ValueTask<(PosClient.ResponseCodes, TransactionFlagCodes, string?, string?, string?)> DoTransaction(TransactionType type, decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler, CancellationToken cancellationToken)
 		{
 			ResponseCodes response = ResponseCodes.NotValidValue;
 			TransactionFlagCodes transactionFlag = TransactionFlagCodes.NotValidValue;
 			string? transactionNumber = null;
 			string? tidNumber = null;
+			string? authorizationCode = null;
 
 			// Pre zaključavanja se ne dira ništa zajedničko: handleri su isti delegati za istu instancu, pa bi njihovo
 			// skidanje u finally skinulo handlere transakcije koja je u toku.
@@ -367,7 +368,7 @@ namespace TopPos.Kiosk
 			}
 			catch (OperationCanceledException) {
 				_logger?.LogWarning($"{nameof(PosClient)}[{_posConfig.ComPort.PortName}]: {type} otkazan dok je čekao drugu POS transakciju.");
-				return (response, transactionFlag, transactionNumber, tidNumber);
+				return (response, transactionFlag, transactionNumber, tidNumber, authorizationCode);
 			}
 
 			_posTerminalMessagesHandler = posTerminalMessagesHandler;
@@ -432,6 +433,7 @@ namespace TopPos.Kiosk
 							// TODO: treba da vrati TransactionNumber, da bi se upisao u PosTransakcijaId pri potvrdi plaćanja
 							transactionNumber= transParamsV3.TransactionNumber;
 							tidNumber= transParamsV3.TidNumber;
+							authorizationCode= transParamsV3.AuthorizationCode;
 						}
 						/*
 						else if(type == TransactionType.GetCurrentTotals) {
@@ -456,7 +458,7 @@ namespace TopPos.Kiosk
 				__transactionLock.Release();
 			}
 
-			return (response, transactionFlag, transactionNumber, tidNumber);
+			return (response, transactionFlag, transactionNumber, tidNumber, authorizationCode);
 		}
 
 		/// <summary>
@@ -466,7 +468,7 @@ namespace TopPos.Kiosk
 		/// <param name="posTerminalMessagesHandler"></param>
 		/// <param name="cancellationToken"></param>
 		/// <returns></returns>
-		public async ValueTask<(PosClient.ResponseCodes, TransactionFlagCodes, string?, string?)> Sale(decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler, CancellationToken cancellationToken)
+		public async ValueTask<(PosClient.ResponseCodes, TransactionFlagCodes, string?, string?, string?)> Sale(decimal amount, Func<string, ValueTask>? posTerminalMessagesHandler, CancellationToken cancellationToken)
 		{
 			return await DoTransaction(TransactionType.Sale, amount, posTerminalMessagesHandler, cancellationToken);
 		}
@@ -490,7 +492,7 @@ namespace TopPos.Kiosk
 		/// <param name="posTerminalMessagesHandler"></param>
 		/// <param name="cancellationToken"></param>
 		/// <returns></returns>
-		public async ValueTask<(PosClient.ResponseCodes, TransactionFlagCodes, string?, string?)> GetTidNumber(Func<string, ValueTask>? posTerminalMessagesHandler, CancellationToken cancellationToken)
+		public async ValueTask<(PosClient.ResponseCodes, TransactionFlagCodes, string?, string?, string?)> GetTidNumber(Func<string, ValueTask>? posTerminalMessagesHandler, CancellationToken cancellationToken)
 		{
 			return await DoTransaction(TransactionType.ReturnTID, 1, posTerminalMessagesHandler, cancellationToken);
 		}
@@ -499,7 +501,7 @@ namespace TopPos.Kiosk
 		public async Task<bool> CheckPresence(CancellationToken cancellationToken)
 		{
 			try {
-				var (status, transactionFlag, transactionNumber, tidNumber) = await GetTidNumber(null, cancellationToken);
+				var (status, _, _, _, _) = await GetTidNumber(null, cancellationToken);
 				this.IsConnected = status == ResponseCodes.Success;
 				return this.IsConnected;
 			}

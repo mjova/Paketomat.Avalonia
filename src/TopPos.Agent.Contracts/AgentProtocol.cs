@@ -86,6 +86,18 @@ namespace TopPos.Agent.Contracts
 		/// kad je kiosk slobodan, a <see cref="AgentResultCodes.Completed"/> stiže pre zatvaranja veze.
 		/// </summary>
 		public const string ShutdownApplication = "ShutdownApplication";
+		/// <summary>
+		/// Uplate koje je kiosk naplatio, a server ih nije evidentirao (<see cref="GetUnrecordedPaymentsPayload"/>); odgovor nosi
+		/// <see cref="UnrecordedPaymentsResult"/>, najstarije prvo. Samo čita; radi i posle restarta kioska. Broj stavki je u
+		/// <see cref="KioskStatus.UnrecordedPayments"/>.
+		/// </summary>
+		public const string GetUnrecordedPayments = "GetUnrecordedPayments";
+		/// <summary>
+		/// Agent je stavke predao serveru (<see cref="AckUnrecordedPaymentsPayload"/>): kiosk briše one koje su
+		/// <see cref="UnrecordedPayment.Final"/> ili <see cref="UnrecordedPayment.Resolved"/>. Nepoznat ID i ponovljen ack su
+		/// bezopasni; kao <see cref="GetUnrecordedPayments"/>, bez obaveznog <see cref="AgentRequest.ClientInstanceId"/> i roka.
+		/// </summary>
+		public const string AckUnrecordedPayments = "AckUnrecordedPayments";
 	}
 
 	/// <summary>Vrste događaja (<see cref="AgentEvent.Event"/>). Oba nose kompletan snapshot.</summary>

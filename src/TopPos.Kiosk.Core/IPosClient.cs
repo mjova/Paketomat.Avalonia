@@ -27,9 +27,9 @@ namespace TopPos.Kiosk
 		/// <summary>
 		/// Izvršava prodaju. <paramref name="posTerminalMessagesHandler"/> dobija sirove statusne
 		/// poruke terminala (npr. "PROVUCI/UBACI KARTICU", "OBRADA KARTICE", "PREKINUTO").
-		/// Vraća (response, transactionFlag, transactionNumber, tidNumber).
+		/// Vraća (response, transactionFlag, transactionNumber, tidNumber, authorizationCode).
 		/// </summary>
-		ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?)> Sale(
+		ValueTask<(ResponseCodes, TransactionFlagCodes, string?, string?, string?)> Sale(
 			decimal amount,
 			Func<string, ValueTask>? posTerminalMessagesHandler,
 			CancellationToken cancellationToken);

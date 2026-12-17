@@ -171,7 +171,7 @@ namespace TopPos.E2E.Tests.Scenarios
 			});
 		}
 
-		/// <summary>Scenario 5: server konačno odbije potvrdu (400) — nema reda, vrata se ne otvaraju, trag je samo u logu.</summary>
+		/// <summary>Scenario 5: server konačno odbije potvrdu (400) — nema reda, vrata se ne otvaraju; naplata ide Agentu (UnrecordedPayments.json).</summary>
 		[SkippableFact]
 		public Task RejectedConfirmation_NotQueued_NoDoor()
 			=> KioskSession.RunAsync(nameof(RejectedConfirmation_NotQueued_NoDoor), output, async kiosk => {
@@ -191,6 +191,12 @@ namespace TopPos.E2E.Tests.Scenarios
 				Assert.True(ReadQueue(kiosk) is null or { Count: 0 }, "Odbijena potvrda ne sme u red.");
 				Assert.Empty(await kiosk.Locker.GetUnlocksAsync(unlockMark));
 				Assert.False(Assert.Single(await kiosk.Server.GetPackagesAsync(), p => p.Barkod == package.Barkod).Placeno);
+				// naplaćeno, a server uplatu nema: stavka za Agenta (portal: povraćaj)
+				var unrecorded = Assert.Single(ReadUnrecordedPayments(kiosk));
+				Assert.True(unrecorded.Final);
+				Assert.Equal(package.KodZaOtvaranje.ToString(), unrecorded.ParcelRef);
+				Assert.Equal(calls.Single(c => c.Endpoint == "PotvrdaPlacanja").RequestValue("PosTransakcijaId"), unrecorded.TransactionId);
+				Assert.Equal(400, unrecorded.ServerStatus);
 			});
 
 		/// <summary>
@@ -254,43 +260,30 @@ namespace TopPos.E2E.Tests.Scenarios
 			});
 
 		/// <summary>
-		/// K10, dupla naplata: prva potvrda čeka u redu (server ne radi), kupac se vrati i plati ponovo; dok terminal čeka
-		/// karticu server proradi i red pošalje prvu potvrdu. Druga potvrda tada dobija 400 „već evidentirana uplata" →
-		/// kupac dobija vrata, a klijent u Error zapiše sve podatke druge naplate za povraćaj novca.
+		/// K10, zaštita od duple naplate (RSBG-DE-Test111, 16.12.2026): prva potvrda čeka u redu (server ne radi), kupac se
+		/// vrati i ponovo unese kod — kiosk ne pokreće novu naplatu (POS ne dobija transakciju), nego poruku i Start. Kad server
+		/// proradi, red pošalje potvrdu, a kupac dobija vrata bez nove naplate. Ranije je kupac plaćao još jednom, a druga
+		/// potvrda je dobijala 400 „već evidentirana uplata“ (dupla naplata, povraćaj ručno).
 		/// </summary>
 		[SkippableFact]
-		public Task SecondChargeWhileFirstQueued_AlreadyRecorded_DoorOpensAndDoubleChargeLogged()
-			=> KioskSession.RunAsync(nameof(SecondChargeWhileFirstQueued_AlreadyRecorded_DoorOpensAndDoubleChargeLogged), output, async kiosk => {
+		public Task SecondAttemptWhileFirstQueued_NoNewCharge_PickupAfterRecovery()
+			=> KioskSession.RunAsync(nameof(SecondAttemptWhileFirstQueued_NoNewCharge_PickupAfterRecovery), output, async kiosk => {
 				var payment = await PayWithFailedConfirmationAsync(kiosk);
+				var posBefore = await kiosk.Locker.GetPosAsync();
 
-				// server još ne radi: paket nije plaćen, pa kupac dobija ekran plaćanja i drugu prodaju na terminalu
-				await RecipientPaymentTests.StartPaymentAsync(kiosk, payment.Package);
-				await kiosk.Server.ClearFaultsAsync();
-				kiosk.Trace("greške servera obrisane");
-				await WaitForQueueAsync(kiosk, q => q.Count == 0, "prva potvrda poslata iz reda");
-				Assert.True(Assert.Single(await kiosk.Server.GetPackagesAsync(), p => p.Barkod == payment.Package.Barkod).Placeno);
-
-				var mark = kiosk.Log.Mark();
-				await kiosk.Locker.PresentCardAsync("MastercardContactless");
-				kiosk.Trace("POS: kartica MastercardContactless (druga naplata)");
-				var approved = await kiosk.WaitForStateAsync(WorkflowState.RecipientPackagePickup, mark, TimeSpan.FromSeconds(45));
-				Assert.Equal("RecipientPaymentApproved", approved.Trigger);
-				var doubleCharge = Assert.Single(kiosk.Log.LinesAfter(mark, "ova naplata je dupla"));
-				Assert.Contains($"UnlockCode={payment.Package.KodZaOtvaranje}", doubleCharge);
-				Assert.Empty(kiosk.Log.LinesAfter(mark, QueuedLine));
-				await kiosk.WaitForDoorOpenAsync(payment.Package.BrojPozicije, "RecipientPackagePickupPage");
-				await kiosk.CloseDoorAsync(payment.Package.BrojPozicije, WorkflowState.Start);
+				await kiosk.StartRecipientPickupAsync();
+				var mark = await kiosk.EnterCodeAndPhoneAsync(payment.Package);
+				var toStart = await kiosk.WaitForStateAsync(WorkflowState.Start, mark, TimeSpan.FromSeconds(30));
+				// provera je pre upita za iznos: kiosk ni ne ulazi u plaćanje
+				Assert.Equal((WorkflowState.RecipientValidating, "RecipientValidationFailed"), (toStart.From, toStart.Trigger));
+				Assert.DoesNotContain(kiosk.Log.TransitionsAfter(mark), t => t.To == WorkflowState.RecipientPayment);
+				Assert.NotEmpty(kiosk.Log.LinesAfter(mark, "nova naplata se ne pokreće"));
 				await kiosk.Ui.WaitForPageAsync("StartPage");
+				Assert.Equal(posBefore.SeqNumber, (await kiosk.Locker.GetPosAsync()).SeqNumber);
+				Assert.Single(ReadQueue(kiosk)!);
 
-				var confirmations = (await kiosk.Server.GetBusinessCallsAsync(payment.ServerMark)).Where(c => c.Endpoint == "PotvrdaPlacanja" && c.StatusCode != 503).ToList();
-				Assert.Equal([200, 400], confirmations.Select(c => c.StatusCode).ToList());
-				Assert.Equal(payment.Queued.TransactionNumber, confirmations[0].RequestValue("PosTransakcijaId"));
-				var second = confirmations[1].RequestValue("PosTransakcijaId");
-				Assert.NotEqual(payment.Queued.TransactionNumber, second);
-				Assert.Contains("već evidentirana uplata", confirmations[1].ResponseMessage);
-				Assert.Contains($"TransactionNumber={second}", doubleCharge);
-				Assert.True(ReadQueue(kiosk) is null or { Count: 0 }, "Evidentirana uplata ne sme u red.");
-				Assert.Equal(payment.Package.BrojPozicije, Assert.Single(await kiosk.Locker.GetUnlocksAsync(payment.UnlockMark)).Door);
+				// RecoverAndPickupAsync proverava i da sve potvrde nose transakciju prve (jedine) naplate
+				await RecoverAndPickupAsync(kiosk, payment);
 			});
 
 		/// <summary>
@@ -395,6 +388,23 @@ namespace TopPos.E2E.Tests.Scenarios
 		private static Task<List<QueueEntry>> WaitForQueueAsync(KioskSession kiosk, Func<List<QueueEntry>, bool> condition, string what)
 			=> Poll.UntilAsync(() => Task.FromResult(ReadQueue(kiosk) is { } queue && condition(queue) ? queue : null),
 								__queueTimeout, $"{QueueFile}: {what}", kiosk.EnsureClientAlive);
+
+		/// <summary>Stavke iz UnrecordedPayments.json (red neevidentiranih uplata za Agenta); prazno ako fajla nema.</summary>
+		private static List<UnrecordedEntry> ReadUnrecordedPayments(KioskSession kiosk)
+		{
+			try {
+				using var stream = new FileStream(Path.Combine(kiosk.ClientDirectory, "UnrecordedPayments.json"), FileMode.Open, FileAccess.Read,
+												  FileShare.ReadWrite | FileShare.Delete);
+				return JsonSerializer.Deserialize<List<UnrecordedStored>>(stream)!.Select(e => e.Item).ToList();
+			}
+			catch (FileNotFoundException) {
+				return [];
+			}
+		}
+
+		private sealed record UnrecordedStored(string Key, UnrecordedEntry Item);
+
+		private sealed record UnrecordedEntry(string Id, bool Final, string? ParcelRef, string? TransactionId, int? ServerStatus);
 
 		/// <summary>Zapis iz PaymentConfirmation.json (PaymentConfirmation u klijentu).</summary>
 		private sealed record QueueEntry(string UnlockCode, string TransactionNumber, string TidNumber, decimal Amount, DateTime? CreatedUtc);

@@ -159,5 +159,44 @@ namespace TopPos.Kiosk.Tests
 			Assert.Empty(_dir.GetFiles("*.tmp"));
 			Assert.Empty(_dir.GetFiles("*.corrupt-*"));
 		}
+
+		/// <summary>Zaštita od duple naplate pita red: čeka li uplata za ovaj kod (i iz fajla starije verzije, bez autorizacionog koda).</summary>
+		[Fact]
+		public async Task Pending_payment_is_found_by_unlock_code_also_in_older_file()
+		{
+			var file = Path.Combine(_dir.FullName, "PaymentConfirmation.json");
+			await File.WriteAllTextAsync(file, "[{\"UnlockCode\":\"777777\",\"TransactionNumber\":\"000041\",\"TidNumber\":\"SIMUL001\",\"Amount\":100}]");
+			using var sender = Sender(file);
+
+			Assert.True(await sender.HasPendingPayment("777777"));
+			Assert.False(await sender.HasPendingPayment(Payment.UnlockCode));
+			Assert.True(await sender.AddPaymentConfirmation(Payment));
+			Assert.True(await sender.HasPendingPayment(Payment.UnlockCode));
+		}
+
+		/// <summary>Potvrda koju server ni posle 48 h nije primio ispada iz reda i ide Agentu kao neevidentirana uplata.</summary>
+		[Fact]
+		public async Task Expired_confirmation_is_reported_as_unrecorded_payment()
+		{
+			var file = Path.Combine(_dir.FullName, "PaymentConfirmation.json");
+			var old = Payment with { CreatedUtc = DateTime.UtcNow - ConfirmationQueue<PaymentConfirmation>.MaxPendingAge - TimeSpan.FromMinutes(1) };
+			await File.WriteAllTextAsync(file, System.Text.Json.JsonSerializer.Serialize(new[] { old }));
+			var outbox = new UnrecordedPaymentOutbox(Path.Combine(_dir.FullName, "UnrecordedPayments.json"), "941", TimeSpan.FromMinutes(30), NullLogger.Instance);
+			using var sender = new PaymentConfirmationSender(
+				new PaymentConfirmationSenderConfiguration { PaymentConfirmationFilename = file, ProcessingDelayInMilliseconds = 60_000 },
+				_serviceClient, NullLogger.Instance, outbox);
+
+			var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+			while (outbox.Count == 0 && DateTime.UtcNow < deadline) {
+				await Task.Delay(20);
+			}
+			var item = Assert.Single(outbox.Get(50));
+			Assert.True(item.Final);
+			Assert.Equal(Payment.TransactionNumber, item.TransactionId);
+			// iz reda potvrda je izašla, ali naplata nije razrešena: nova naplata istog paketa ostaje blokirana do ack-a Agenta
+			Assert.True(await sender.HasPendingPayment(Payment.UnlockCode));
+			outbox.Ack([item.Id]);
+			Assert.False(await sender.HasPendingPayment(Payment.UnlockCode));
+		}
 	}
 }

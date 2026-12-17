@@ -266,12 +266,13 @@ namespace TopPos.LockerSimulator.Tests
 			Assert.False(presence.IsCompleted, "CheckPresence nije čekao Sale koji je u toku.");
 
 			_engine.PresentCard(SimCard.MastercardContactless);
-			var (rc, flag, transactionNumber, _) = await sale.WaitAsync(__transactionTimeout);
+			var (rc, flag, transactionNumber, _, authorizationCode) = await sale.WaitAsync(__transactionTimeout);
 			Assert.True(await presence.WaitAsync(__transactionTimeout));
 
 			Assert.Equal(PosClient.ResponseCodes.Success, rc);
 			Assert.Equal(PosClient.TransactionFlagCodes.TransactionAcceptedWithAuthorization, flag);
 			Assert.False(string.IsNullOrEmpty(transactionNumber));
+			Assert.False(string.IsNullOrEmpty(authorizationCode));	// čuva se uz uplatu, za povraćaj
 		}
 
 		/// <summary>Kao app-configuration.json kioska (PosTerminal), uz timeout-e iz <see cref="ConfigureEcr"/>.</summary>

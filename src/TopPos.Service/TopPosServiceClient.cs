@@ -519,6 +519,19 @@ namespace TopPos.Service
 
 		public async ValueTask<(int?, string?, bool)> PaymentConfirmation(string unlockCode, string transactionNumber, decimal amount, string tidNumber, CancellationToken externalCancellationToken)
 		{
+			var (paymentId, error, recoverable, _) = await PaymentConfirmationWithStatus(unlockCode, transactionNumber, amount, tidNumber, externalCancellationToken)
+																.ConfigureAwait(false);
+			return (paymentId, error, recoverable);
+		}
+
+		/// <summary>
+		/// Kao <see cref="PaymentConfirmation"/>, uz HTTP kod odgovora (null kad odgovora nije bilo) — za prijavu neevidentirane
+		/// uplate Agentu.
+		/// </summary>
+		public async ValueTask<(int? PaymentId, string? Error, bool Recoverable, int? HttpStatus)> PaymentConfirmationWithStatus(string unlockCode, string transactionNumber,
+																									decimal amount, string tidNumber,
+																									CancellationToken externalCancellationToken)
+		{
 			try 
 			{
 				using var cts = new CancellationTokenSource();
@@ -553,21 +566,21 @@ namespace TopPos.Service
 				var content = new StringContent(json, Encoding.UTF8, MediaTypeNames.Application.Json);
 				var response = await ServiceCall(ct => _serviceHttpClient.PostAsync(url, content, ct), true, linkedToken.Token).ConfigureAwait(false);
 				if(response == null) {
-					return (null, null, true);
+					return (null, null, true, null);
 				}
 				if(response.StatusCode != HttpStatusCode.OK) {
 					var errorMessage = await ReadErrorMessage(response, externalCancellationToken).ConfigureAwait(false);
 					_logger?.LogError($"{nameof(PaymentConfirmation)}: [{response.StatusCode}] {errorMessage}");
-					return (null, errorMessage, IsRecoverable(response.StatusCode));
+					return (null, errorMessage, IsRecoverable(response.StatusCode), (int)response.StatusCode);
 				}
 
 				var paymentConfirmationResponse = await JsonApiSerialization.DeserializeAsync<PotvrdaPlacanjaResponse>(response.Content.ReadAsStream(externalCancellationToken), externalCancellationToken)
 																.ConfigureAwait(false);
-				return (paymentConfirmationResponse?.EvidencioniBrojUplate, null, false);
+				return (paymentConfirmationResponse?.EvidencioniBrojUplate, null, false, (int)response.StatusCode);
 			}
 			catch (Exception ex) {
 				_logger?.LogError($"{nameof(PaymentConfirmation)} exception: {ex.Message}");
-				return (null, null, IsRecoverable(ex));
+				return (null, null, IsRecoverable(ex), null);
 			}
 		}
 

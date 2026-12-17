@@ -155,6 +155,15 @@ namespace TopPos.Kiosk.ViewModels
 			var unlockCode = _workflowContext.UnlockCode!;
 			var phoneNumber = _workflowContext.RecipientPhoneNumber!;
 			try {
+				// Naplata za ovaj paket čeka potvrdu servera: provera pre upita za iznos, jer bi red mogao da pošalje potvrdu
+				// između odgovora servera i plaćanja, pa bi kupac platio zastareli iznos još jednom.
+				if (await _paymentConfirmationSender.HasPendingPayment(unlockCode).ConfigureAwait(false)) {
+					contextLogger.Warning($"{nameof(ValidateRecipientAndRoute)}: {unlockCode}: uplata za ovaj paket već čeka potvrdu servera; " +
+											"nova naplata se ne pokreće.");
+					await DisplayMessage(this["RecipientPaymentPage.PaymentPendingConfirmation"], MessageType.Error).ConfigureAwait(false);
+					await _workflowMachine.FireAsync(WorkflowTrigger.RecipientValidationFailed).ConfigureAwait(false);
+					return;
+				}
 				(int? doorNumber, decimal? amount, string? errorMessage) = await _serviceClient.RecipientRequestPackagePickup(phoneNumber,
 																												int.Parse(unlockCode),
 																												CancellationToken.None)
@@ -347,6 +356,16 @@ namespace TopPos.Kiosk.ViewModels
 				var unlockCode = _workflowContext.UnlockCode!;
 				var telephoneNumber = _workflowContext.RecipientPhoneNumber!;
 
+				// Kartica za ovaj paket je već naplaćena, a server uplatu još nije evidentirao (potvrda čeka u listi za slanje):
+				// nova naplata bila bi dupla. Kupac čeka da server uplatu primi; tada pri unosu koda više ne plaća.
+				if (await _paymentConfirmationSender.HasPendingPayment(unlockCode).ConfigureAwait(false)) {
+					contextLogger.Warning($"{nameof(GoToRecipientPaymentPage)}: {unlockCode}: uplata za ovaj paket već čeka potvrdu servera; " +
+											"nova naplata se ne pokreće.");
+					await DisplayMessage(this["RecipientPaymentPage.PaymentPendingConfirmation"], MessageType.Error).ConfigureAwait(false);
+					await _workflowMachine.FireAsync(WorkflowTrigger.RecipientPaymentDeclined).ConfigureAwait(false);
+					return;
+				}
+
 				_recipientPaymentViewModel.Amount = amount;
 				_recipientPaymentViewModel.Activate();
 				_currentWorkflowViewModel = _recipientPaymentViewModel;
@@ -375,7 +394,7 @@ namespace TopPos.Kiosk.ViewModels
 				this.CurrentPage = _recipientPaymentViewModel;
 
                 // Ovaj poziv može trajati do 150 sekundi - možda treba ponuditi "otkaži uplatu karticom"?
-                var (status, transactionFlag, transactionNumber, tidNumber) = await _posClient!.Sale(amount,
+                var (status, transactionFlag, transactionNumber, tidNumber, authorizationCode) = await _posClient!.Sale(amount,
 																processingMessage => { _recipientPaymentViewModel.InfoMessage = _posMessageLocalizer.Localize(processingMessage); return ValueTask.CompletedTask; },
 																						CancellationToken.None).ConfigureAwait(false);
 				if(status != PosClient.ResponseCodes.Success)
@@ -398,9 +417,13 @@ namespace TopPos.Kiosk.ViewModels
 				{
 					transactionNumber ??= string.Empty;
 					tidNumber ??= string.Empty;
-					unconfirmedPayment = new PaymentConfirmation(unlockCode, transactionNumber, tidNumber, amount);
+					unconfirmedPayment = new PaymentConfirmation(unlockCode, transactionNumber, tidNumber, amount, authorizationCode);
 					// Šaljemo potvrdu serveru da je izvršena uplata
-					var (paymentId, pcErrorMessage, recoverableError) = await _serviceClient.PaymentConfirmation(unlockCode, transactionNumber, amount, tidNumber, CancellationToken.None).ConfigureAwait(false);
+					var (paymentId, pcErrorMessage, recoverableError, httpStatus) = await _serviceClient.PaymentConfirmationWithStatus(unlockCode, transactionNumber, amount, tidNumber, CancellationToken.None).ConfigureAwait(false);
+					// Trajno odbijena ili „već evidentirana“ uplata ide u red za Agenta (portal: povraćaj, provera duple naplate).
+					_paymentConfirmationSender.ReportAttempt(unconfirmedPayment,
+															 paymentId.HasValue ? ConfirmationSendResult.Delivered : PaymentConfirmationSender.Classify(paymentId, pcErrorMessage, recoverableError),
+															 httpStatus, pcErrorMessage);
 					// Polly ponavlja POST posle izgubljenog odgovora (5xx, prekinuta veza), a server je uplatu možda već evidentirao:
 					// ponovljeni zahtev tada dobija 400 „već evidentirana uplata“. Uplata je na serveru, pa se nastavlja kao posle
 					// uspešne potvrde (isto prepoznaje i pozadinski red, PaymentConfirmationSender.Classify).
@@ -412,7 +435,8 @@ namespace TopPos.Kiosk.ViewModels
 						contextLogger.Error($"{nameof(GoToRecipientPaymentPage)}: {unlockCode}: server je uplatu već evidentirao ({pcErrorMessage}); nastavlja se kao posle " +
 											$"uspešne potvrde. Ako server ima drugu transakciju, ova naplata je dupla — proveriti i vratiti novac " +
 											$"(UnlockCode={unconfirmedPayment.UnlockCode}, TransactionNumber={unconfirmedPayment.TransactionNumber}, " +
-											$"Tid={unconfirmedPayment.TidNumber}, Amount={unconfirmedPayment.Amount}).");
+											$"Tid={unconfirmedPayment.TidNumber}, AuthorizationCode={unconfirmedPayment.AuthorizationCode}, " +
+											$"Amount={unconfirmedPayment.Amount}).");
 					}
 					if (!paymentId.HasValue && !alreadyRecorded) {
 						contextLogger.Error($"{nameof(GoToRecipientPaymentPage)}: {unlockCode}: potvrda uplate nije uspela: {pcErrorMessage}");
@@ -504,7 +528,7 @@ namespace TopPos.Kiosk.ViewModels
 		private static void LogUnsavedPaymentConfirmation(Serilog.ILogger contextLogger, PaymentConfirmation payment)
 			=> contextLogger.Error($"{nameof(GoToRecipientPaymentPage)}: {payment.UnlockCode}: naplaćeno, a potvrda NIJE upisana na disk — " +
 									$"prijaviti ručno ako ne bude poslata (UnlockCode={payment.UnlockCode}, TransactionNumber={payment.TransactionNumber}, " +
-									$"Tid={payment.TidNumber}, Amount={payment.Amount}).");
+									$"Tid={payment.TidNumber}, AuthorizationCode={payment.AuthorizationCode}, Amount={payment.Amount}).");
 
 		// ──────────────────────────────────────────────────────────────────────
 		// OnEntry handler za WorkflowState.RecipientFiscalReceipt.

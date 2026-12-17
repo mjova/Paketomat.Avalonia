@@ -299,13 +299,21 @@ namespace TopPos.Kiosk.UI
 															 new RecipientPickupSettings(appConfiguration.General.MinimumUnlockCodeLength,
 																						 appConfiguration.General.MaximumUnlockCodeLength),
 															 microsoftLogger);
+			// Neevidentirane uplate: broj stavki ide u status (StatusChanged pri promeni), stavke Agent čita i potvrđuje.
+			List<IAgentQueryHandler> agentQueries = [new GetCommandResultHandler(remoteService)];
+			if (_viewModel.UnrecordedPayments is { } unrecordedPayments) {
+				unrecordedPayments.CountChanged += count => statusSource.SetUnrecordedPayments(count);
+				statusSource.SetUnrecordedPayments(unrecordedPayments.Count);
+				agentQueries.Add(new GetUnrecordedPaymentsHandler(unrecordedPayments));
+				agentQueries.Add(new AckUnrecordedPaymentsHandler(unrecordedPayments));
+			}
 			var agentCommands = new AgentCommandDispatcher([
 									new ShutdownApplicationHandler(statusSource, AcceptShutdownByAgent, RequestShutdownByAgent, microsoftLogger),
 									new BeginRemoteServiceHandler(remoteService),
 									new OpenDoorsHandler(remoteService),
 									new EndRemoteServiceHandler(remoteService),
 									new RecipientPickupHandler(recipientPickup),
-								], microsoftLogger, queries: [new GetCommandResultHandler(remoteService)]);
+								], microsoftLogger, queries: agentQueries);
 			StartAgentPipeServer(agentCommunication, agentChannelErrors, statusSource, agentCommands, appContext.VersionLabel ?? appContext.ApplicationVersion,
 								 microsoftLogger);
 
@@ -487,6 +495,9 @@ namespace TopPos.Kiosk.UI
 		{
 			string state = _paths.StateDirectory;
 			configuration.PaymentConfirmationSender.PaymentConfirmationFilename = Path.Combine(state, configuration.PaymentConfirmationSender.PaymentConfirmationFilename);
+			if (!string.IsNullOrWhiteSpace(configuration.PaymentConfirmationSender.UnrecordedPaymentsFilename)) {
+				configuration.PaymentConfirmationSender.UnrecordedPaymentsFilename = Path.Combine(state, configuration.PaymentConfirmationSender.UnrecordedPaymentsFilename);
+			}
 			configuration.ServerConfirmationSender.ServerConfirmationFilename = Path.Combine(state, configuration.ServerConfirmationSender.ServerConfirmationFilename);
 			configuration.LockerStatusUpdater.ServerStatusFilename = Path.Combine(state, configuration.LockerStatusUpdater.ServerStatusFilename);
 			// Prazna vrednost ostaje prazna, da je provera kanala odbije (Path.Combine bi od nje napravio sam folder stanja).

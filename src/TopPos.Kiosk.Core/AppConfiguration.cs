@@ -186,6 +186,10 @@ namespace TopPos.Kiosk
 	{
         public string PaymentConfirmationFilename { get; set; } = "PaymentConfirmation.json";
 		public int? ProcessingDelayInMilliseconds { get; set; }
+		/// <summary>v4: red neevidentiranih uplata za Agenta (<see cref="UnrecordedPaymentOutbox"/>), u folderu stanja.</summary>
+		public string UnrecordedPaymentsFilename { get; set; } = "UnrecordedPayments.json";
+		/// <summary>v4: posle koliko minuta neuspešnog ponavljanja potvrde uplata ide Agentu kao upozorenje.</summary>
+		public int UnrecordedPaymentWarningMinutes { get; set; } = 30;
     }
 
 	// Trajni red potvrda preuzimanja i ostavljanja koje nisu stigle do servera zbog prolazne greške (ServerConfirmationSender).

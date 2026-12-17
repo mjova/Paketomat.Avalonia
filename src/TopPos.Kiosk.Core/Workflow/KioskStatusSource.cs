@@ -16,7 +16,8 @@ namespace TopPos.Kiosk.Workflow
 		string? CannotAcceptReason,
 		string? ActiveOperationId = null,
 		string? Activity = null,
-		int? OperationSequence = null);
+		int? OperationSequence = null,
+		int? UnrecordedPayments = null);
 
 	/// <summary>
 	/// Jedini memorijski izvor statusa kioska (doc/notes/agent-client-komunikacija-i-komande-plan.md, §5): workflow stanje,
@@ -45,6 +46,7 @@ namespace TopPos.Kiosk.Workflow
 		private string? _operationId;   // aktivna operacija Agenta (npr. sessionId servisne sesije)
 		private string? _activity;
 		private int? _operationSequence;
+		private int? _unrecordedPayments;
 		private KioskStatusSnapshot _current;
 
 		public KioskStatusSource(string lockerId, ILogger? logger, TimeProvider? timeProvider = null)
@@ -107,6 +109,9 @@ namespace TopPos.Kiosk.Workflow
 			}
 		});
 
+		/// <summary>Broj stavki u redu neevidentiranih uplata (<see cref="KioskStatus.UnrecordedPayments"/>); <c>null</c> = kiosk red nema.</summary>
+		public void SetUnrecordedPayments(int? count) => Update(() => _unrecordedPayments = count);
+
 		/// <summary>Kraj operacije; zakasneo poziv za drugu operaciju se ignoriše.</summary>
 		public void ClearOperation(string operationId) => Update(() => {
 			if (_operationId == operationId) {
@@ -148,6 +153,7 @@ namespace TopPos.Kiosk.Workflow
 			ActiveOperationId = snapshot.ActiveOperationId,
 			Activity = snapshot.Activity,
 			OperationSequence = snapshot.OperationSequence,
+			UnrecordedPayments = snapshot.UnrecordedPayments,
 		};
 
 		private void Update(Action apply)
@@ -180,7 +186,7 @@ namespace TopPos.Kiosk.Workflow
 			return new KioskStatusSnapshot(revision, changedAtUtc, _workflowState, busy,
 											_ownerRole ?? (busy ? WorkflowStatusRules.ResolveRole(_workflowState) : ""),
 											_operational, _lifecycle, canAccept, reason,
-											_operationId, _activity, _operationSequence);
+											_operationId, _activity, _operationSequence, _unrecordedPayments);
 		}
 
 		private sealed class Subscription(KioskStatusSource owner, Action<KioskStatusSnapshot> onChanged) : IDisposable
