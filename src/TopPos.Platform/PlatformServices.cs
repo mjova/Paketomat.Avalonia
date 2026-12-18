@@ -32,6 +32,12 @@ namespace TopPos.Platform
 			}
 		}
 
+		/// <summary>
+		/// Kanal ka Agentu kad ga config ne uključuje ni ne isključuje (<c>AgentCommunication.Enabled</c> nema): na Linuxu
+		/// uključen — Linux Agent radi samo preko kanala (ServiceAgent 19.12.2026); na Windows-u isključen, kao u v2.
+		/// </summary>
+		public static bool AgentChannelEnabledByDefault => OperatingSystem.IsLinux();
+
 		/// <summary>Adresa kanala koju ova platforma nudi Agentu u izjavi: <c>PipeName</c> (Windows) ili <c>SocketPath</c> (Linux).</summary>
 		public static AgentChannelAddress SelectAgentChannelAddress(string pipeName, string socketPath)
 		{

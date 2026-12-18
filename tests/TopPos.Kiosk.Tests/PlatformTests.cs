@@ -13,6 +13,11 @@ namespace TopPos.Kiosk.Tests
 
 		public void Dispose() => _dir.Delete(recursive: true);
 
+		/// <summary>Kanal ka Agentu bez Enabled u config-u: Linux uključen (Agent radi samo preko kanala), Windows isključen kao v2.</summary>
+		[Fact]
+		public void Agent_channel_is_enabled_by_default_only_on_linux()
+			=> Assert.Equal(OperatingSystem.IsLinux(), PlatformServices.AgentChannelEnabledByDefault);
+
 		[Fact]
 		public void Linux_paths_without_systemd_are_next_to_the_program()
 		{

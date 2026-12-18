@@ -66,13 +66,13 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		[Fact]
-		public void Missing_agent_communication_defaults_to_disabled_and_is_reported()
+		public void Missing_agent_communication_leaves_enabled_to_platform_and_is_reported()
 		{
 			var config = Minimal(terminalInstalled: false);
 			var defaulted = config.NormalizeAndValidate();
 
 			Assert.Contains("AgentCommunication", defaulted);
-			Assert.False(config.AgentCommunication.Enabled);
+			Assert.Null(config.AgentCommunication.Enabled);
 			Assert.Equal("TopPos.Kiosk.Agent.v1", config.AgentCommunication.PipeName);
 			Assert.Empty(config.AgentCommunication.GetValidationErrors());
 		}

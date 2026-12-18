@@ -151,7 +151,8 @@ namespace TopPos.Kiosk.UI
 			// ili server ne proradi, da Agent ne bi tiho čitao Busy iz fajla (v2 doc/StatusSemaphore.md). Platforma bira adresu:
 			// ime pipe-a (Windows) ili putanja socket-a (Linux).
 			var agentCommunication = appConfiguration.AgentCommunication;
-			var agentChannelAddress = agentCommunication.Enabled
+			agentCommunication.Enabled ??= PlatformServices.AgentChannelEnabledByDefault;
+			var agentChannelAddress = agentCommunication.Enabled == true
 										? PlatformServices.SelectAgentChannelAddress(agentCommunication.PipeName ?? "", agentCommunication.SocketPath ?? "")
 										: null;
 			var statusDeclaration = StatusDeclaration.ForCurrentProcess(agentChannelAddress, microsoftLogger);
@@ -286,7 +287,7 @@ namespace TopPos.Kiosk.UI
 			// (prazan ili sam folder stanja sa redovima potvrda) ne sme ni da se učita (v2 je dnevnik učitavao pre provere).
 			var agentChannelErrors = agentChannelAddress != null ? ValidateAgentChannel(agentCommunication, agentChannelAddress) : [];
 			var operationJournal = new AgentOperationJournal(agentCommunication.OperationJournalFolder, microsoftLogger);
-			if (agentCommunication.Enabled && agentChannelErrors.Count == 0) {
+			if (agentCommunication.Enabled == true && agentChannelErrors.Count == 0) {
 				operationJournal.Initialize(RemoteServiceManager.Recoverers.Concat(RecipientPickupManager.Recoverers).ToDictionary());
 			}
 			var remoteService = new RemoteServiceManager(operationJournal, statusSource, lockClient, _viewModel.CreateRemoteServiceHost(),
@@ -351,7 +352,7 @@ namespace TopPos.Kiosk.UI
 		private void StartAgentPipeServer(AgentCommunicationConfiguration configuration, IReadOnlyList<string> errors, KioskStatusSource statusSource,
 										  AgentCommandDispatcher commands, string? applicationVersion, ILogger logger)
 		{
-			if (!configuration.Enabled) {
+			if (configuration.Enabled != true) {
 				logger.LogInformation("AgentCommunication: kanal ka Agentu je isključen.");
 				return;
 			}

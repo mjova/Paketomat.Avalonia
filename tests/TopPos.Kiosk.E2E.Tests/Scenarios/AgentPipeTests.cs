@@ -98,20 +98,49 @@ namespace TopPos.E2E.Tests.Scenarios
 			});
 		}
 
-		/// <summary>Bez sekcije AgentCommunication (sve postojeće konfiguracije) kanal ne postoji.</summary>
+		/// <summary>
+		/// Bez <c>Enabled</c> (i bez sekcije, kao config-i sa terena) kanal bira platforma: Linux uključen (produkcija sa
+		/// Agentom, 19.12.2026), Windows isključen kao v2.
+		/// </summary>
 		[SkippableFact]
-		public Task WithoutSection_ChannelIsDisabled()
-			=> KioskSession.RunAsync(nameof(WithoutSection_ChannelIsDisabled), output, async kiosk => {
+		public Task WithoutEnabled_ChannelFollowsPlatformDefault()
+		{
+			var address = NewPipeName();
+			var options = new KioskOptions {
+				ConfigureClient = c => c["AgentCommunication"] = new JsonObject { [AgentChannel.AddressField] = address },
+			};
+			return KioskSession.RunAsync(nameof(WithoutEnabled_ChannelFollowsPlatformDefault), output, options, async kiosk => {
+				if (OperatingSystem.IsLinux()) {
+					await kiosk.WaitForLogLineAsync("Agent pipe: server pokrenut", 0);
+					AssertDeclaration(kiosk, address);
+				}
+				else {
+					await kiosk.WaitForLogLineAsync("AgentCommunication: kanal ka Agentu je isključen.", 0);
+					AssertDeclaration(kiosk, pipeName: null);
+				}
+			});
+		}
+
+		/// <summary><c>Enabled: false</c> isključuje kanal i na Linuxu (dijagnostika): server se ne pokreće, izjava bez kanala.</summary>
+		[SkippableFact]
+		public Task EnabledFalse_ChannelIsDisabled()
+		{
+			var address = NewPipeName();
+			var options = new KioskOptions {
+				ConfigureClient = c => c["AgentCommunication"] = new JsonObject { ["Enabled"] = false, [AgentChannel.AddressField] = address },
+			};
+			return KioskSession.RunAsync(nameof(EnabledFalse_ChannelIsDisabled), output, options, async kiosk => {
 				await kiosk.WaitForLogLineAsync("AgentCommunication: kanal ka Agentu je isključen.", 0);
-				// v4: na Linuxu server se ne pokreće (socket na podrazumevanoj putanji može ostati posle pada nekog ranijeg kioska).
 				if (OperatingSystem.IsWindows()) {
-					Assert.DoesNotContain(Directory.GetFiles(@"\\.\pipe\"), p => p.EndsWith(AgentProtocol.DefaultPipeName, StringComparison.OrdinalIgnoreCase));
+					Assert.DoesNotContain(Directory.GetFiles(@"\\.\pipe\"), p => p.EndsWith(address, StringComparison.OrdinalIgnoreCase));
 				}
 				else {
 					Assert.Empty(kiosk.Log.LinesAfter(0, "Agent pipe: server pokrenut"));
+					Assert.False(File.Exists(address));
 				}
 				AssertDeclaration(kiosk, pipeName: null);
 			});
+		}
 
 		/// <summary>
 		/// ShutdownApplication od Agenta (LocalSystem kroz psexec) na slobodnom Start-u: Completed, kraj veze i izlazak procesa.

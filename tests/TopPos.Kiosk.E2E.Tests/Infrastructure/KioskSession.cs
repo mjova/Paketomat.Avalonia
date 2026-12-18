@@ -375,9 +375,16 @@ namespace TopPos.E2E.Tests.Infrastructure
 			// Konfiguraciju klijenta i pripremu foldera radi StartProcessesAsync (portovi simulatora).
 		}
 
-		/// <summary>Veličina prozora iz TOPPOS_E2E_SCREEN (ako je zadata), pa podešavanje testa (može i nju da promeni).</summary>
+		/// <summary>
+		/// Veličina prozora iz TOPPOS_E2E_SCREEN (ako je zadata), pa podešavanje testa (može i nju da promeni). Linux: kanal ka
+		/// Agentu radi kao u produkciji (bez <c>Enabled</c>, podrazumevano uključen), samo sa socket-om u privatnom folderu
+		/// naloga umesto <c>/run/toppos-kiosk/</c>, koji pravi systemd.
+		/// </summary>
 		private void ConfigureClient(JsonObject configuration)
 		{
+			if (OperatingSystem.IsLinux() && configuration["AgentCommunication"] == null) {
+				configuration["AgentCommunication"] = new JsonObject { ["SocketPath"] = AgentChannel.NewAddress() };
+			}
 			if (Settings.Screen is { } screen) {
 				configuration["ScreenResolution"] = new JsonObject { ["Width"] = screen.Width, ["Height"] = screen.Height };
 			}

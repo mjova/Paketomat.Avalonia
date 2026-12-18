@@ -76,8 +76,8 @@ namespace TopPos.Kiosk
 			if (ServerConfirmationSender is null) { ServerConfirmationSender = new(); defaulted.Add(nameof(ServerConfirmationSender)); }
 			if (PenPosService is null) { PenPosService = new(); defaulted.Add(nameof(PenPosService)); }
 			if (Alarm is null) { Alarm = new(); defaulted.Add(nameof(Alarm)); }
-			// Podrazumevano isključeno. Vrednosti uključene sekcije se proveravaju posle loggera (GetValidationErrors) i ne
-			// obaraju start — neispravna sekcija samo ne pokreće kanal ka Agentu.
+			// Uključenost bez Enabled bira platforma (KioskHost). Vrednosti uključene sekcije se proveravaju posle loggera
+			// (GetValidationErrors) i ne obaraju start — neispravna sekcija samo ne pokreće kanal ka Agentu.
 			if (AgentCommunication is null) { AgentCommunication = new(); defaulted.Add(nameof(AgentCommunication)); }
 			// v4: čuvar ekrana je podrazumevano uključen; neispravne vrednosti zamenjuje ScreenSaverConfiguration.Normalize.
 			if (ScreenSaver is null) { ScreenSaver = new(); defaulted.Add(nameof(ScreenSaver)); }
@@ -258,13 +258,18 @@ namespace TopPos.Kiosk
 	}
 
 	/// <summary>
-	/// Lokalni kanal ka Agentu (named pipe; doc/notes/agent-client-komunikacija-i-komande-plan.md, §8). Podrazumevano
-	/// isključen; uključivanje je deployment promena. Dozvoljeni klijent je uvek LocalSystem i nije podešavanje.
-	/// Tip mora ostati ovde: Configurator linkuje ovaj fajl i pri snimanju briše sekcije koje ne poznaje.
+	/// Lokalni kanal ka Agentu (named pipe; doc/notes/agent-client-komunikacija-i-komande-plan.md, §8). Dozvoljeni klijent je
+	/// uvek LocalSystem (Linux: root) i nije podešavanje. Tip mora ostati ovde: Configurator linkuje ovaj fajl i pri snimanju
+	/// briše sekcije koje ne poznaje.
 	/// </summary>
 	public class AgentCommunicationConfiguration
 	{
-		public bool Enabled { get; set; }
+		/// <summary>
+		/// v4: <c>null</c> (nema u config-u, ni sekcije) = podrazumevano platforme (<c>PlatformServices.AgentChannelEnabledByDefault</c>):
+		/// na Linuxu uključen, jer bez kanala Agent ne dobija komande (ServiceAgent 19.12.2026); na Windows-u isključen, kao u v2.
+		/// <c>false</c> isključuje kanal (dijagnostika).
+		/// </summary>
+		public bool? Enabled { get; set; }
 
 		/// <summary>Ime pipe-a; mora se poklapati sa Agentom (podrazumevano <c>TopPos.Kiosk.Agent.v1</c>).</summary>
 		public string PipeName { get; set; } = "TopPos.Kiosk.Agent.v1";

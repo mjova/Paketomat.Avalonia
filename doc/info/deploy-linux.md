@@ -318,13 +318,15 @@ poništava sve.
 ## Kanal ka Agentu
 
 Kiosk nudi Agentu isti protokol kao na Windows-u, preko Unix socket-a umesto named pipe-a. Dogovor je u ugovoru
-„Transport na Linuxu“ (vault: `Biz/TopPos/Paketomat/Info/Ugovor pipe komandi/`). v4 F2 isporučuje stranu kioska i
-proverava je test klijentom i E2E-om. Linux Agent (root servis `paketomat-agent`) koji implementira ugovor još ne postoji
-(faza 4 plana Linux agenta), pa povezivanje sa portalom čeka njegovo izdanje. Kanal je podrazumevano isključen; uključuje
-se u `/etc/toppos-kiosk/app-configuration.json`:
+„Transport na Linuxu“ (vault: `Biz/TopPos/Paketomat/Info/Ugovor pipe komandi/`). Na drugoj strani je Linux Agent (root
+servis `paketomat-agent`). Kanal je na Linuxu **uvek uključen**, i kad u `/etc/toppos-kiosk/app-configuration.json` nema
+sekcije `AgentCommunication` (od izdanja posle 4.0.14). Bez kanala Agent čita samo `status.lock`, pa ne dobija komande:
+servisnu sesiju i otvaranje vrata, preuzimanje umesto primaoca, neevidentirane uplate i uredno gašenje. Na
+RSBG-DE-99141 i RSBG-DE-Test111 je 19.12.2026 tako bilo, jer config sa portala sekciju nema, a kanal je do tada bio
+podrazumevano isključen (kao u v2). Isključuje se samo radi dijagnostike:
 
 ```json
-"AgentCommunication": { "Enabled": true }
+"AgentCommunication": { "Enabled": false }
 ```
 
 | Šta | Gde |
