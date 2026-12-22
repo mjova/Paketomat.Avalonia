@@ -71,10 +71,8 @@ namespace TopPos.Kiosk.Tests
 			public ValueTask<DoorStatusCode?> CheckDoorSingle(int doorNumber, TimeSpan? sendTimeout, TimeSpan? receiveTimeout, CancellationToken cancellationToken) => throw new NotSupportedException();
 		}
 
-		private static readonly IReadOnlyDictionary<string, Func<AgentOperationRecord, AgentOperationRecord>> __recoverers
-			= new Dictionary<string, Func<AgentOperationRecord, AgentOperationRecord>> {
-				[AgentCommands.BeginRemoteService] = RemoteServiceSession.RecoverSessionRecord,
-			};
+		// Produkcijska mapa: test oporavka proverava i registraciju obe početne komande.
+		private static readonly IReadOnlyDictionary<string, Func<AgentOperationRecord, AgentOperationRecord>> __recoverers = RemoteServiceManager.Recoverers;
 
 		private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("toppos-remote-service-");
 		private readonly ManualTime _time = new(new DateTimeOffset(2026, 10, 25, 10, 0, 0, TimeSpan.Zero));
@@ -99,9 +97,11 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		private RemoteServiceSession Create(FakeController controller, AgentOperationJournal? journal = null, int lockerBoxCount = 16,
-											TimeSpan? commandGap = null, Func<Task>? pauseDoorWatcher = null)
+											TimeSpan? commandGap = null, Func<Task>? pauseDoorWatcher = null,
+											string kind = RemoteServiceKinds.RemoteService)
 			=> new(new RemoteServiceSessionOptions {
 						SessionId = __sessionId,
+						Kind = kind,
 						PresenceCode = __code,
 						IdleTimeout = TimeSpan.FromSeconds(600),
 						LockerBoxCount = lockerBoxCount,
@@ -114,9 +114,9 @@ namespace TopPos.Kiosk.Tests
 					onEnded: _ => Interlocked.Increment(ref _endedCalls));
 
 		private async Task<RemoteServiceSession> Active(FakeController controller, AgentOperationJournal? journal = null, int lockerBoxCount = 16,
-														TimeSpan? commandGap = null)
+														TimeSpan? commandGap = null, string kind = RemoteServiceKinds.RemoteService)
 		{
-			var session = Create(controller, journal, lockerBoxCount, commandGap);
+			var session = Create(controller, journal, lockerBoxCount, commandGap, kind: kind);
 			Assert.True(await session.StartAsync());
 			Assert.Equal(PresenceCodeResult.Accepted, await session.SubmitPresenceCodeAsync(__code));
 			return session;
@@ -161,7 +161,7 @@ namespace TopPos.Kiosk.Tests
 			Assert.True(await session.StartAsync());
 
 			Assert.Equal(__sessionId, _status.Current.ActiveOperationId);
-			Assert.Equal(RemoteServiceSession.Activity, _status.Current.Activity);
+			Assert.Equal(RemoteServiceKinds.RemoteService, _status.Current.Activity);
 			Assert.True(journal.TryGet(__sessionId, out var record));
 			Assert.Equal(AgentCommands.BeginRemoteService, record.Command);
 			Assert.Equal(AgentResultCodes.InProgress, record.ResultCode);
@@ -728,6 +728,130 @@ namespace TopPos.Kiosk.Tests
 
 			release.SetResult();
 			await start.Completion!;
+		}
+
+		// --- pomoć kuriru ---
+
+		[Fact]
+		public async Task Courier_assist_start_writes_its_own_command_and_activity()
+		{
+			var journal = OpenJournal();
+			var session = Create(new FakeController(8), journal, kind: RemoteServiceKinds.CourierAssist);
+
+			Assert.True(await session.StartAsync());
+
+			Assert.True(session.IsCourierAssist);
+			Assert.Equal(RemoteServiceKinds.CourierAssist, _status.Current.Activity);
+			Assert.True(journal.TryGet(__sessionId, out var record));
+			Assert.Equal(AgentCommands.BeginCourierAssist, record.Command);
+			Assert.Equal(RemoteServiceKinds.CourierAssist, ReadSessionFile().Kind);
+			Assert.Equal(RemoteServiceKinds.CourierAssist, session.GetResult().Kind);
+		}
+
+		[Fact]
+		public async Task Courier_assist_opens_one_door_from_portal_and_remembers_last_opening()
+		{
+			var controller = new FakeController(8);
+			controller.Attempts[6] = new DoorOpenAttempt(true, DoorStatusCode.Closed);
+			var session = await Active(controller, kind: RemoteServiceKinds.CourierAssist);
+
+			await OpenAndWait(session, [5], requestId: "r1");
+			Assert.Equal(5, session.LastOpening!.DoorNumber);
+			Assert.Equal(DoorOpenOutcomes.OpenConfirmed, session.LastOpening.Outcome);
+
+			await OpenAndWait(session, [6], requestId: "r2");
+			Assert.Equal(6, session.LastOpening!.DoorNumber);
+			Assert.Equal(DoorOpenOutcomes.OpenNotConfirmed, session.LastOpening.Outcome);
+
+			Assert.Equal([5, 6], controller.Opened.ToArray());
+			var result = session.GetResult();
+			Assert.Equal(RemoteServiceKinds.CourierAssist, result.Kind);
+			Assert.Equal(2, result.Openings.Count);
+		}
+
+		public static TheoryData<string, int[]?, bool> CourierAssistInvalidOpenings => new() {
+			{ DoorOpenSources.Screen, [5], false },        // ekran nema dugmad za otvaranje
+			{ DoorOpenSources.Portal, null, true },         // sva vrata
+			{ DoorOpenSources.Portal, [5, 6], false },      // više vrata
+			{ DoorOpenSources.Portal, [5, 5], false },      // ista vrata dvaput
+			{ DoorOpenSources.Portal, [], false },
+		};
+
+		[Theory]
+		[MemberData(nameof(CourierAssistInvalidOpenings))]
+		public async Task Courier_assist_rejects_anything_but_one_door_from_portal_as_InvalidRequest(string source, int[]? doors, bool all)
+		{
+			var controller = new FakeController(8);
+			var session = await Active(controller, kind: RemoteServiceKinds.CourierAssist);
+
+			var start = await session.StartOpenDoorsAsync(doors, all, source, source == DoorOpenSources.Portal ? "r1" : null);
+
+			Assert.Equal(AgentResultCodes.InvalidRequest, start.ResultCode);
+			Assert.Null(start.Completion);
+			Assert.Empty(controller.Opened);
+			Assert.False(session.IsOpening);
+			Assert.Equal(1, session.GetResult().LastSequence);     // samo prijava
+		}
+
+		[Fact]
+		public async Task Courier_assist_door_out_of_range_is_InvalidDoor_and_service_door_is_allowed()
+		{
+			var controller = new FakeController(8);
+			var session = await Active(controller, lockerBoxCount: 16, kind: RemoteServiceKinds.CourierAssist);
+
+			Assert.Equal(AgentResultCodes.InvalidDoor, (await session.StartOpenDoorsAsync([17], false, DoorOpenSources.Portal, "r1")).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidDoor, (await session.StartOpenDoorsAsync([0], false, DoorOpenSources.Portal, "r2")).ResultCode);
+			await OpenAndWait(session, [16], requestId: "r3");     // servisna vrata se u ovom zahtevu ne izuzimaju
+
+			Assert.Equal([16], controller.Opened.ToArray());
+		}
+
+		[Fact]
+		public async Task Courier_assist_before_login_is_TechnicianNotPresent()
+		{
+			var controller = new FakeController(8);
+			var session = Create(controller, kind: RemoteServiceKinds.CourierAssist);
+			await session.StartAsync();
+
+			Assert.Equal(AgentResultCodes.TechnicianNotPresent, (await session.StartOpenDoorsAsync([5], false, DoorOpenSources.Portal, "r1")).ResultCode);
+			Assert.Empty(controller.Opened);
+		}
+
+		[Fact]
+		public async Task Courier_assist_interrupted_by_restart_is_recovered_with_its_kind()
+		{
+			var journal = OpenJournal();
+			var session = await Active(new FakeController(8), journal, kind: RemoteServiceKinds.CourierAssist);
+			await OpenAndWait(session, [3], requestId: "r1");
+
+			var restarted = OpenJournal();
+
+			Assert.True(restarted.TryGet(__sessionId, out var record));
+			Assert.Equal(AgentCommands.BeginCourierAssist, record.Command);
+			var result = record.Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!;
+			Assert.Equal(RemoteServiceEndModes.ProcessRestart, result.EndMode);
+			Assert.Equal(RemoteServiceKinds.CourierAssist, result.Kind);
+			Assert.Equal([3], result.DoorsNotClosed!);
+		}
+
+		[Theory]
+		[InlineData(AgentCommands.BeginRemoteService, RemoteServiceKinds.RemoteService)]
+		[InlineData(AgentCommands.BeginCourierAssist, RemoteServiceKinds.CourierAssist)]
+		public void Recovered_record_without_kind_gets_it_from_start_command(string command, string kind)
+		{
+			// Zapis izdanja pre polja Kind.
+			var stored = new RemoteServiceResult { SessionId = __sessionId, Phase = RemoteServicePhases.Active, LastSequence = 1 };
+			var record = new AgentOperationRecord {
+				RequestId = __sessionId,
+				Command = command,
+				ResultCode = AgentResultCodes.InProgress,
+				Result = AgentJson.ToResult(stored),
+				CreatedUtc = _time.Now,
+			};
+
+			var recovered = RemoteServiceSession.RecoverSessionRecord(record);
+
+			Assert.Equal(kind, recovered.Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!.Kind);
 		}
 	}
 }

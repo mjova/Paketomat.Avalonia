@@ -138,7 +138,7 @@ namespace TopPos.Kiosk.Tests
 			var remoteService = new RemoteServiceManager(journal, status, new FakeController(8),
 														 new WorkflowRemoteServiceHost(m, coordinator, () => [], () => Task.CompletedTask, logger: null),
 														 new RemoteServiceSettings { LockerBoxCount = 16, DeadlineCheckInterval = null }, logger: null);
-			var dispatcher = new AgentCommandDispatcher([new RecipientPickupHandler(manager)], logger: null, time,
+			var dispatcher = new AgentCommandDispatcher([new RecipientPickupHandler(manager), new BeginCourierAssistHandler(remoteService)], logger: null, time,
 														queries: [new GetCommandResultHandler(remoteService)]);
 			kiosk = new Kiosk { M = m, Context = context, Status = status, C = coordinator, Journal = journal, Dispatcher = dispatcher };
 			status.SetOperational(operational);
@@ -230,6 +230,25 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(S.Start, k.M.State);
 			Assert.Null(k.C.Owner);
 			Assert.Equal(AgentResultCodes.ResultNotFound, (await k.Result(request.RequestId)).ResultCode);
+		}
+
+		/// <summary>
+		/// Pomoć kuriru rezerviše kiosk i kad paketomat nije operativan; suparnički početak preuzimanja dobija Busy, ne razlog
+		/// kvara (CourierAssist.md, „Istovremeni počeci"; Codex 22.12.2026).
+		/// </summary>
+		[Fact]
+		public async Task Pickup_during_courier_assist_is_Busy_even_when_not_operational()
+		{
+			var k = await StartKiosk(operational: false);
+			var courier = k.Pickup();
+			courier.Command = AgentCommands.BeginCourierAssist;
+			courier.Payload = JsonSerializer.SerializeToElement(new BeginCourierAssistPayload { IdleTimeoutSeconds = 300, PresenceCode = "123456" }, AgentJson.Options);
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(courier)).ResultCode);
+			var owner = k.C.Owner;
+
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(k.Pickup())).ResultCode);
+			Assert.Same(owner, k.C.Owner);
+			Assert.Equal(S.RemoteService, k.M.State);
 		}
 
 		[Fact]

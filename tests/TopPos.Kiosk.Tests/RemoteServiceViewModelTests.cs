@@ -47,20 +47,24 @@ namespace TopPos.Kiosk.Tests
 
 		private static LayoutBox Box(int door, string size, int column, int row) => new() { DoorNumber = door, Size = size, Column = column, Row = row };
 
-		private async Task<(RemoteServiceViewModel Vm, RemoteServiceSession Session)> Start(IReadOnlyList<LayoutBox>? layout = null)
+		private async Task<(RemoteServiceViewModel Vm, RemoteServiceSession Session)> Start(IReadOnlyList<LayoutBox>? layout = null,
+																							string kind = RemoteServiceKinds.RemoteService,
+																							RemoteServiceViewModel? vm = null, string sessionId = "s1")
 		{
 			var journal = new AgentOperationJournal(_dir.FullName, logger: null);
 			journal.Initialize(RemoteServiceManager.Recoverers);
+			bool courier = kind == RemoteServiceKinds.CourierAssist;
 			var session = new RemoteServiceSession(new RemoteServiceSessionOptions {
-															SessionId = "s1",
+															SessionId = sessionId,
+															Kind = kind,
 															PresenceCode = __code,
 															IdleTimeout = TimeSpan.FromSeconds(600),
 															LockerBoxCount = 16,
-															Layout = layout ?? [Box(1, BoxSizes.L, 1, 1), Box(2, BoxSizes.S, 1, 2), Box(9, BoxSizes.M, 2, 1)],
+															Layout = courier ? [] : layout ?? [Box(1, BoxSizes.L, 1, 1), Box(2, BoxSizes.S, 1, 2), Box(9, BoxSizes.M, 2, 1)],
 															UnavailableModulesAtStart = [2],
 														}, _controller, journal, new KioskStatusSource("112", logger: null), logger: null);
 			await session.StartAsync();
-			var vm = new RemoteServiceViewModel(_scanner, _languages, "112", logger: null);
+			vm ??= new RemoteServiceViewModel(_scanner, _languages, "112", logger: null);
 			vm.Bind(session);
 			vm.Activate();
 			return (vm, session);
@@ -215,6 +219,93 @@ namespace TopPos.Kiosk.Tests
 
 			Assert.Equal("Zatvorio sam sva vrata", vm.EndButtonText);
 			Assert.Equal(RemoteServicePhases.Active, session.Phase);
+		}
+
+		// --- pomoć kuriru ---
+
+		[Fact]
+		public async Task Courier_assist_logs_in_with_six_digits_and_shows_only_the_operator_screen()
+		{
+			var (vm, session) = await Start(kind: RemoteServiceKinds.CourierAssist);
+			Assert.True(vm.IsCourierAssist);
+			Assert.True(vm.IsAwaitingTechnician);
+			Assert.Equal("Pomoć operatera", vm.LoginTitle);
+			Assert.Equal(CourierAssistLimits.PresenceCodeLength, vm.Keypad.RequiredCodeLength);
+			Assert.Equal("(kod od operatera)", vm.Keypad.Code);
+
+			Assert.True(await vm.Keypad.HandleCodeConfirmed!(__code));
+
+			Assert.False(vm.IsAwaitingTechnician);
+			Assert.True(vm.IsCourierActive);
+			Assert.False(vm.IsActive);        // nema rasporeda ni dugmadi za otvaranje
+			Assert.False(vm.CanOpen);
+			Assert.True(vm.CanEnd);
+			Assert.Empty(vm.Boxes);
+			Assert.Equal("Operater je preuzeo kontrolu", vm.CourierTitle);
+			Assert.Equal("Paketomat 112", vm.CourierLockerText);
+			Assert.Equal("Završio sam", vm.EndButtonText);
+			Assert.Null(vm.LastOpeningText);
+			Assert.Contains("2", vm.ModuleErrorText);       // modul nedostupan pri početku
+			Assert.Equal(RemoteServicePhases.Active, session.Phase);
+		}
+
+		[Fact]
+		public async Task Courier_assist_shows_the_outcome_of_the_last_portal_opening()
+		{
+			_controller.Attempts[6] = new DoorOpenAttempt(true, DoorStatusCode.Closed);
+			_controller.Attempts[7] = new DoorOpenAttempt(true, null);     // modul ne odgovara: ishod nepoznat
+			var (vm, session) = await Start(kind: RemoteServiceKinds.CourierAssist);
+			await vm.Keypad.HandleCodeConfirmed!(__code);
+
+			await (await session.StartOpenDoorsAsync([5], false, DoorOpenSources.Portal, "r1")).Completion!;
+			await WaitUntilAsync(() => vm.LastOpeningText == "Otvorena su vrata 5");
+			Assert.False(vm.LastOpeningFailed);
+
+			await (await session.StartOpenDoorsAsync([6], false, DoorOpenSources.Portal, "r2")).Completion!;
+			await WaitUntilAsync(() => vm.LastOpeningText == "Vrata 6 nisu potvrdila otvaranje");
+			Assert.True(vm.LastOpeningFailed);
+
+			await (await session.StartOpenDoorsAsync([7], false, DoorOpenSources.Portal, "r3")).Completion!;
+			await WaitUntilAsync(() => vm.LastOpeningText == "Vrata 7 nisu potvrdila otvaranje");
+			Assert.Contains("1", vm.ModuleErrorText);
+		}
+
+		[Fact]
+		public async Task Courier_assist_ends_with_two_taps_on_I_am_done()
+		{
+			var (vm, session) = await Start(kind: RemoteServiceKinds.CourierAssist);
+			await vm.Keypad.HandleCodeConfirmed!(__code);
+			await (await session.StartOpenDoorsAsync([5], false, DoorOpenSources.Portal, "r1")).Completion!;
+			await WaitUntilAsync(() => vm.CanEnd);
+
+			vm.EndCommand.Execute(null);
+			await WaitUntilAsync(() => vm.EndButtonText == "Potvrdi kraj");
+			Assert.Contains("5", vm.NoticeText);
+			Assert.False(session.IsEnding);
+
+			vm.EndCommand.Execute(null);
+			await WaitUntilAsync(() => session.Phase == RemoteServicePhases.Ended);
+			Assert.Equal(RemoteServiceEndModes.ScreenConfirmed, session.GetResult().EndMode);
+			Assert.True(vm.IsCourierActive);      // ekran pomoći kuriru ostaje do povratka na Start
+			Assert.False(vm.CanEnd);
+		}
+
+		[Fact]
+		public async Task Page_switches_keypad_and_screen_between_session_kinds()
+		{
+			var (vm, courier) = await Start(kind: RemoteServiceKinds.CourierAssist);
+			await courier.EndFromPortalAsync();
+
+			var (same, service) = await Start(vm: vm, sessionId: "s2");
+
+			Assert.Same(vm, same);
+			Assert.False(vm.IsCourierAssist);
+			Assert.Equal("Prijava servisera", vm.LoginTitle);
+			Assert.Equal(RemoteServiceLimits.MinPresenceCodeLength, vm.Keypad.MinimumCodeLength);
+			Assert.True(await vm.Keypad.HandleCodeConfirmed!(__code));
+			Assert.True(vm.IsActive);
+			Assert.False(vm.IsCourierActive);
+			Assert.Equal(RemoteServicePhases.Active, service.Phase);
 		}
 	}
 }

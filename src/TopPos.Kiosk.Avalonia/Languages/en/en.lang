@@ -161,6 +161,15 @@
     "RemoteServicePage.Box.DidNotOpen": "did not open",
     "RemoteServicePage.Box.Unknown": "unknown",
     "RemoteServicePage.Box.ModuleUnavailable": "module down",
-    "RemoteServicePage.Box.NotStarted": "not sent"
+    "RemoteServicePage.Box.NotStarted": "not sent",
+    "RemoteServicePage.Courier.LoginTitle": "Operator assistance",
+    "RemoteServicePage.Courier.LoginInstructions": "Enter the 6-digit code the operator gave you.",
+    "RemoteServicePage.Courier.CodePlaceholder": "(operator's code)",
+    "RemoteServicePage.Courier.ActiveTitle": "The operator has taken control",
+    "RemoteServicePage.Courier.Locker": "Parcel locker %s",
+    "RemoteServicePage.Courier.Opened": "Door %s is open",
+    "RemoteServicePage.Courier.NotConfirmed": "Door %s did not confirm opening",
+    "RemoteServicePage.Courier.NotOpened": "Door %s was not opened",
+    "RemoteServicePage.Courier.End": "I'm done"
   }
 }

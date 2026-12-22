@@ -44,11 +44,49 @@ namespace TopPos.Kiosk.AgentCommunication
 			return manager.Begin(request.RequestId, payload!, AgentCommandDispatcher.FingerprintOf(request, content));
 		}
 
-		public AgentCommandResult? Repeat(AgentRequest request, string fingerprint) => manager.RepeatBegin(request.RequestId, fingerprint);
+		public AgentCommandResult? Repeat(AgentRequest request, string fingerprint) => manager.RepeatBegin(request.RequestId, Command, fingerprint);
 	}
 
 	/// <summary>
-	/// <see cref="AgentCommands.OpenDoors"/>: otvaranje u servisnoj sesiji. Odmah <see cref="AgentResultCodes.InProgress"/>
+	/// <see cref="AgentCommands.BeginCourierAssist"/> (doc/notes/Info/Ugovor pipe komandi/CourierAssist.md): pomoć kuriru, vrsta
+	/// servisne sesije u kojoj operater iz portala otvara jedna po jedna vrata. Uslovi i odgovor kao
+	/// <see cref="BeginRemoteServiceHandler"/>, bez rasporeda; kod ima tačno <see cref="CourierAssistLimits.PresenceCodeLength"/> cifara.
+	/// </summary>
+	public sealed class BeginCourierAssistHandler(RemoteServiceManager manager) : IAgentCommandHandler
+	{
+		public string Command => AgentCommands.BeginCourierAssist;
+
+		public bool RemembersRequests => true;
+
+		public string? TryReadPayload(AgentRequest request, out string content)
+		{
+			content = "";
+			var error = RemoteServicePayloads.TryRead<BeginCourierAssistPayload>(request, out var payload);
+			if (error != null) {
+				return error;
+			}
+			if (payload!.IdleTimeoutSeconds is < RemoteServiceLimits.MinIdleTimeoutSeconds or > RemoteServiceLimits.MaxIdleTimeoutSeconds) {
+				return $"IdleTimeoutSeconds mora biti {RemoteServiceLimits.MinIdleTimeoutSeconds}..{RemoteServiceLimits.MaxIdleTimeoutSeconds}.";
+			}
+			// JSON null prolazi deserijalizaciju uprkos podrazumevanoj vrednosti "".
+			if (payload.PresenceCode is not { Length: CourierAssistLimits.PresenceCodeLength } presenceCode || !presenceCode.All(char.IsAsciiDigit)) {
+				return $"PresenceCode mora imati tačno {CourierAssistLimits.PresenceCodeLength} cifara.";
+			}
+			content = RemoteServiceManager.DescribeBegin(payload);
+			return null;
+		}
+
+		public AgentCommandResult Execute(AgentRequest request, string content)
+		{
+			RemoteServicePayloads.TryRead<BeginCourierAssistPayload>(request, out var payload);
+			return manager.BeginCourierAssist(request.RequestId, payload!, AgentCommandDispatcher.FingerprintOf(request, content));
+		}
+
+		public AgentCommandResult? Repeat(AgentRequest request, string fingerprint) => manager.RepeatBegin(request.RequestId, Command, fingerprint);
+	}
+
+	/// <summary>
+	/// <see cref="AgentCommands.OpenDoors"/>: otvaranje u servisnoj sesiji (i u pomoći kuriru, uz njena pravila u sesiji). Odmah <see cref="AgentResultCodes.InProgress"/>
 	/// (zapis otvaranja je upisan); ishodi kroz status i <see cref="AgentCommands.GetCommandResult"/>. Ponovljen zahtev ne
 	/// otvara ponovo — dobija ishod iz dnevnika.
 	/// </summary>

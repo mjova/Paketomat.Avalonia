@@ -6,11 +6,17 @@ using TopPos.LockController;
 
 namespace TopPos.Kiosk.AgentCommunication
 {
-	/// <summary>Podešavanja jedne servisne sesije; proverene ulaze daje handler <see cref="AgentCommands.BeginRemoteService"/>.</summary>
+	/// <summary>
+	/// Podešavanja jedne servisne sesije; proverene ulaze daje handler <see cref="AgentCommands.BeginRemoteService"/> ili
+	/// <see cref="AgentCommands.BeginCourierAssist"/>.
+	/// </summary>
 	public sealed record RemoteServiceSessionOptions
 	{
-		/// <summary><see cref="AgentRequest.RequestId"/> komande <see cref="AgentCommands.BeginRemoteService"/>.</summary>
+		/// <summary><see cref="AgentRequest.RequestId"/> početne komande.</summary>
 		public required string SessionId { get; init; }
+
+		/// <summary><see cref="RemoteServiceKinds"/>: određuje početnu komandu u dnevniku, pravila otvaranja i prikaz.</summary>
+		public string Kind { get; init; } = RemoteServiceKinds.RemoteService;
 
 		public required string PresenceCode { get; init; }
 
@@ -54,7 +60,7 @@ namespace TopPos.Kiosk.AgentCommunication
 	/// Odgovor na zahtev za otvaranje: <see cref="AgentResultCodes.InProgress"/> (otvaranje teče, <see cref="Completion"/> se
 	/// završava kad sva vrata imaju ishod) ili odbijanje (<see cref="AgentResultCodes.Busy"/>,
 	/// <see cref="AgentResultCodes.TechnicianNotPresent"/>, <see cref="AgentResultCodes.NoServiceSession"/>,
-	/// <see cref="AgentResultCodes.InvalidDoor"/>).
+	/// <see cref="AgentResultCodes.InvalidDoor"/>, a u pomoći kuriru i <see cref="AgentResultCodes.InvalidRequest"/>).
 	/// </summary>
 	public sealed record OpenDoorsStart(string ResultCode, string? Message, Task? Completion = null);
 
@@ -74,12 +80,14 @@ namespace TopPos.Kiosk.AgentCommunication
 	/// bez upisane namere vrata se ne otvaraju (<see cref="DoorOpenOutcomes.NotStarted"/>), a pad posle slanja ostavlja tačan
 	/// ishod (<see cref="RecoverSessionRecord"/>). Svaki upis koji Agent vidi dobija redni broj, a vidljiv upis se više ne menja.
 	///
+	/// Vrsta sesije (<see cref="RemoteServiceKinds"/>): pomoć kuriru (<see cref="RemoteServiceKinds.CourierAssist"/>) je ista
+	/// sesija, sa zapisom <see cref="AgentCommands.BeginCourierAssist"/> u dnevniku i užim otvaranjem: samo iz portala, tačno
+	/// jedna vrata (<see cref="StartOpenDoorsAsync"/>).
+	///
 	/// Nema WPF zavisnosti; vreme, kontroler i čekanje razmaka se ubrizgavaju. Bezbedno za pozive iz više niti.
 	/// </summary>
 	public sealed class RemoteServiceSession : IDisposable
 	{
-		/// <summary><see cref="KioskStatus.Activity"/> dok sesija traje.</summary>
-		public const string Activity = "RemoteService";
 
 		private readonly RemoteServiceSessionOptions _options;
 		private readonly ILockControllerClient _controller;
@@ -105,6 +113,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly List<DoorOpening> _openings = [];
 		private readonly List<ModuleError> _moduleErrors = [];
 		private readonly Dictionary<int, string> _lastOutcomeByDoor = [];
+		private DoorOpening? _lastOpening;  // poslednje otvaranje sa ishodom (prikaz pomoći kuriru)
 		// Vrata koja su po poslednjem fizičkom ishodu možda otvorena; ishod bez slanja ne menja stanje vrata.
 		private readonly HashSet<int> _possiblyOpen = [];
 		private readonly SortedSet<int> _failedModules = [];
@@ -157,6 +166,23 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		public string SessionId => _options.SessionId;
 
+		/// <summary><see cref="RemoteServiceKinds"/>; ujedno <see cref="KioskStatus.Activity"/> dok sesija traje.</summary>
+		public string Kind => _options.Kind;
+
+		public bool IsCourierAssist => _options.Kind == RemoteServiceKinds.CourierAssist;
+
+		/// <summary>Početna komanda za vrstu sesije: ime zapisa sesije u dnevniku.</summary>
+		public static string StartCommandOf(string kind)
+			=> kind == RemoteServiceKinds.CourierAssist ? AgentCommands.BeginCourierAssist : AgentCommands.BeginRemoteService;
+
+		/// <summary>Vrsta sesije po početnoj komandi (zapisi pre polja <see cref="RemoteServiceResult.Kind"/>).</summary>
+		public static string KindOf(string startCommand)
+			=> startCommand == AgentCommands.BeginCourierAssist ? RemoteServiceKinds.CourierAssist : RemoteServiceKinds.RemoteService;
+
+		/// <summary>Početna komanda sesije (<see cref="AgentCommands.BeginRemoteService"/> ili <see cref="AgentCommands.BeginCourierAssist"/>).</summary>
+		public static bool IsStartCommand(string command)
+			=> command is AgentCommands.BeginRemoteService or AgentCommands.BeginCourierAssist;
+
 		public IReadOnlyList<LayoutBox> Layout => _options.Layout;
 
 		public int LockerBoxCount => _options.LockerBoxCount;
@@ -166,6 +192,11 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		public string Phase {
 			get { lock (_lock) { return _phase; } }
+		}
+
+		/// <summary>Prijava kodom je uspela (ostaje true i posle kraja).</summary>
+		public bool IsAuthenticated {
+			get { lock (_lock) { return _authenticatedAt != null; } }
 		}
 
 		/// <summary>Kraj je zatražen ili završen: nova otvaranja se odbijaju.</summary>
@@ -199,6 +230,11 @@ namespace TopPos.Kiosk.AgentCommunication
 					return _failedModules.Union(_options.UnavailableModulesAtStart).Order().ToList();
 				}
 			}
+		}
+
+		/// <summary>Poslednje otvaranje sa ishodom u ovoj sesiji (kopija), ili null.</summary>
+		public DoorOpening? LastOpening {
+			get { lock (_lock) { return _lastOpening == null ? null : Copy(_lastOpening); } }
 		}
 
 		/// <summary>Poslednji ishod otvaranja po vratima u ovoj sesiji.</summary>
@@ -240,9 +276,9 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// </summary>
 		public async Task<bool> StartAsync()
 		{
-			_status?.SetOperation(SessionId, Activity);
+			_status?.SetOperation(SessionId, Kind);
 			bool saved = await SaveSessionAsync().ConfigureAwait(false);
-			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: početak, čeka se prijava servisera " +
+			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: početak ({Kind}), čeka se prijava " +
 									$"(kod {_options.PresenceCode}, rok {RemoteServiceLimits.AuthTimeoutSeconds} s); " +
 									$"rok neaktivnosti {_options.IdleTimeout.TotalSeconds:0} s, vrata {LockerBoxCount}, " +
 									$"izbačena iz rasporeda [{string.Join(", ", _options.IgnoredDoors)}], " +
@@ -290,7 +326,7 @@ namespace TopPos.Kiosk.AgentCommunication
 					_logger?.LogWarning($"{nameof(RemoteServiceSession)} {SessionId}: kod {entered} unet kad sesija ne čeka prijavu; zanemaren.");
 					return result;
 				case PresenceCodeResult.Accepted:
-					_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: serviser prijavljen kodom {entered}.");
+					_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: {(IsCourierAssist ? "kurir" : "serviser")} prijavljen kodom {entered}.");
 					break;
 				default:
 					_logger?.LogWarning($"{nameof(RemoteServiceSession)} {SessionId}: pogrešan kod {entered}, pokušaj {attempts} od {RemoteServiceLimits.MaxAuthAttempts}.");
@@ -321,10 +357,19 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// Pokreće otvaranje: zadata vrata redom, ili sva (1..<see cref="LockerBoxCount"/>, uključujući servisna). Ponovljena
 		/// vrata u spisku se otvaraju jednom. Za otvaranje iz portala <paramref name="requestId"/> je ID komande
 		/// <see cref="AgentCommands.OpenDoors"/>, koja dobija svoj zapis u dnevniku.
+		///
+		/// Pomoć kuriru prima samo <see cref="DoorOpenSources.Portal"/> i tačno jedna vrata, bez <paramref name="all"/> i bez
+		/// ponavljanja (inače <see cref="AgentResultCodes.InvalidRequest"/>, pre provere stanja sesije); zauzeta vrata se ne
+		/// odbijaju.
 		/// </summary>
 		public async Task<OpenDoorsStart> StartOpenDoorsAsync(IReadOnlyList<int>? doorNumbers, bool all, string source,
 															   string? requestId = null, string fingerprint = "")
 		{
+			if (IsCourierAssist && CourierAssistRejection(doorNumbers, all, source) is { } rejection) {
+				_logger?.LogWarning($"{nameof(RemoteServiceSession)} {SessionId}: otvaranje ({source}{(requestId != null ? $", {requestId}" : "")}) " +
+									$"odbijeno: {rejection}");
+				return new(AgentResultCodes.InvalidRequest, rejection);
+			}
 			IReadOnlyList<int> doors = all
 				? Enumerable.Range(1, LockerBoxCount).ToList()
 				: (doorNumbers ?? []).Distinct().ToList();
@@ -370,6 +415,21 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 			var completion = Task.Run(() => RunOpenDoorsAsync(run));
 			return new(AgentResultCodes.InProgress, null, completion);
+		}
+
+		// Pomoć kuriru: operater iz portala otvara jedna po jedna vrata; ekran nema dugmad za otvaranje.
+		private static string? CourierAssistRejection(IReadOnlyList<int>? doorNumbers, bool all, string source)
+		{
+			if (source != DoorOpenSources.Portal) {
+				return $"U pomoći kuriru vrata se otvaraju samo iz portala (izvor {source}).";
+			}
+			if (all) {
+				return "U pomoći kuriru nije dozvoljeno otvaranje svih vrata.";
+			}
+			if (doorNumbers is not { Count: 1 }) {
+				return $"U pomoći kuriru zadaju se tačno jedna vrata (zadato {doorNumbers?.Count ?? 0}).";
+			}
+			return null;
 		}
 
 		/// <summary>Rezultat otvaranja iz portala dok sesija postoji u memoriji; <c>null</c> za nepoznat ID.</summary>
@@ -671,6 +731,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			_openings.Add(opening);
 			run.Openings.Add(opening);
 			_lastOutcomeByDoor[opening.DoorNumber] = outcome;
+			_lastOpening = opening;
 			TrackPossiblyOpen(_possiblyOpen, opening.DoorNumber, outcome);
 			_lastVisibleSequence = Math.Max(_lastVisibleSequence, opening.Sequence);
 			var deadline = _timeProvider.GetUtcNow() + _options.IdleTimeout;
@@ -731,10 +792,10 @@ namespace TopPos.Kiosk.AgentCommunication
 					var ended = _phase == RemoteServicePhases.Ended;
 					record = new AgentOperationRecord {
 						RequestId = SessionId,
-						Command = AgentCommands.BeginRemoteService,
+						Command = StartCommandOf(Kind),
 						Fingerprint = _options.Fingerprint,
 						ResultCode = ended ? AgentResultCodes.Completed : AgentResultCodes.InProgress,
-						Message = ended ? $"Servisna sesija je završena ({_endMode})." : null,
+						Message = ended ? $"{Describe(Kind)} je završena ({_endMode})." : null,
 						Result = AgentJson.ToResult(BuildFullResult(includePending: true)),
 						CreatedUtc = _startedAt,
 					};
@@ -765,6 +826,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		// Pod _lock-om. Kopije upisa: serijalizacija ide van lock-a. Namera (includePending) ide samo u dnevnik.
 		private RemoteServiceResult BuildFullResult(bool includePending = false) => new() {
 			SessionId = SessionId,
+			Kind = Kind,
 			Phase = _phase,
 			EndMode = _phase == RemoteServicePhases.Ended ? _endMode : null,
 			StartedAtUtc = _startedAt,
@@ -821,6 +883,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			var page = entries.Take(RemoteServiceLimits.MaxEntriesPerResult).ToList();
 			return new RemoteServiceResult {
 				SessionId = full.SessionId,
+				Kind = full.Kind,
 				Phase = full.Phase,
 				EndMode = full.EndMode,
 				StartedAtUtc = full.StartedAtUtc,
@@ -849,6 +912,9 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (result == null) {
 				return record with { ResultCode = AgentResultCodes.OutcomeUnknown, Message = "Program kioska je prekinut usred servisne sesije; zapis sesije nema rezultat." };
 			}
+			if (string.IsNullOrEmpty(result.Kind)) {
+				result.Kind = KindOf(record.Command);
+			}
 			int last = result.Openings.Select(o => o.Sequence).Concat(result.ModuleErrors.Select(e => e.Sequence)).Append(result.LastSequence).Max();
 			var possiblyOpen = new HashSet<int>();
 			foreach (var opening in result.Openings.OrderBy(o => o.Sequence)) {
@@ -866,5 +932,8 @@ namespace TopPos.Kiosk.AgentCommunication
 				Result = AgentJson.ToResult(result),
 			};
 		}
+
+		/// <summary>Naziv vrste sesije za poruke Agentu i log („Servisna sesija“, „Pomoć kuriru“).</summary>
+		public static string Describe(string kind) => kind == RemoteServiceKinds.CourierAssist ? "Pomoć kuriru" : "Servisna sesija";
 	}
 }

@@ -74,6 +74,9 @@ namespace TopPos.Kiosk.Tests
 				=> Request(AgentCommands.BeginRemoteService,
 						   new BeginRemoteServicePayload { IdleTimeoutSeconds = idle, PresenceCode = code, Layout = layout ?? Layout(16) }, requestId);
 
+			public AgentRequest Courier(string code = __code, int idle = CourierAssistLimits.DefaultIdleTimeoutSeconds, string? requestId = null)
+				=> Request(AgentCommands.BeginCourierAssist, new BeginCourierAssistPayload { IdleTimeoutSeconds = idle, PresenceCode = code }, requestId);
+
 			public AgentRequest Open(string sessionId, List<int>? doors = null, bool all = false, string? requestId = null)
 				=> Request(AgentCommands.OpenDoors, new OpenDoorsPayload { SessionId = sessionId, DoorNumbers = doors, All = all }, requestId);
 
@@ -97,9 +100,9 @@ namespace TopPos.Kiosk.Tests
 				return result.Pending is { } pending ? await pending.WaitAsync(__wait) : result;
 			}
 
-			public async Task<string> BeginActive()
+			public async Task<string> BeginActive(bool courier = false)
 			{
-				var begin = Begin();
+				var begin = courier ? Courier() : Begin();
 				Assert.Equal(AgentResultCodes.Completed, (await Send(begin)).ResultCode);
 				Assert.Equal(PresenceCodeResult.Accepted, await Manager.Current!.SubmitPresenceCodeAsync(__code));
 				return begin.RequestId;
@@ -110,7 +113,8 @@ namespace TopPos.Kiosk.Tests
 			=> Enumerable.Range(1, doors).Select(d => new LayoutBox { DoorNumber = d, Size = BoxSizes.M, Column = (d - 1) / 8 + 1, Row = (d - 1) % 8 + 1 }).ToList();
 
 		private async Task<Kiosk> StartKiosk(bool started = true, string lifecycle = KioskLifecycles.Ready, bool? operational = true,
-											 IReadOnlyList<int>? unavailableModules = null, Func<RemoteServiceSession, ValueTask>? showSession = null)
+											 IReadOnlyList<int>? unavailableModules = null, Func<RemoteServiceSession, ValueTask>? showSession = null,
+											 Func<IRemoteServiceHost, IRemoteServiceHost>? wrapHost = null)
 		{
 			var time = new ManualTime(DateTimeOffset.UtcNow);
 			var status = new KioskStatusSource(TestAgentClient.LockerId, logger: null, time);
@@ -123,7 +127,7 @@ namespace TopPos.Kiosk.Tests
 			journal.Initialize(RemoteServiceManager.Recoverers);
 			var controller = new FakeController(8);
 			var host = new WorkflowRemoteServiceHost(m, coordinator, () => unavailableModules ?? [], () => Task.CompletedTask, logger: null, showSession);
-			var manager = new RemoteServiceManager(journal, status, controller, host,
+			var manager = new RemoteServiceManager(journal, status, controller, wrapHost?.Invoke(host) ?? host,
 												   new RemoteServiceSettings { LockerBoxCount = 16, DeadlineCheckInterval = null }, logger: null, time,
 												   delay: _ => Task.CompletedTask);
 			Kiosk? kiosk = null;
@@ -131,6 +135,7 @@ namespace TopPos.Kiosk.Tests
 								new ShutdownApplicationHandler(status, source => coordinator.TryBeginOperation(m, WorkflowStatusRules.AgentRole, source, alsoBeforeFirstStart: true),
 																() => Interlocked.Increment(ref kiosk!.ShutdownRequests), logger: null),
 								new BeginRemoteServiceHandler(manager),
+								new BeginCourierAssistHandler(manager),
 								new OpenDoorsHandler(manager),
 								new EndRemoteServiceHandler(manager),
 							], logger: null, time, queries: [new GetCommandResultHandler(manager)]);
@@ -176,7 +181,7 @@ namespace TopPos.Kiosk.Tests
 			Assert.True(status.Busy);
 			Assert.Equal(WorkflowStatusRules.AgentRole, status.Role);
 			Assert.Equal(begin.RequestId, status.ActiveOperationId);
-			Assert.Equal(RemoteServiceSession.Activity, status.Activity);
+			Assert.Equal(RemoteServiceKinds.RemoteService, status.Activity);
 			Assert.True(k.C.IsActive(k.C.Owner!));
 			Assert.True(k.Journal.TryGet(begin.RequestId, out var record));
 			Assert.DoesNotContain(__code, record.Fingerprint);
@@ -289,6 +294,198 @@ namespace TopPos.Kiosk.Tests
 			var conflict = k.Begin(code: "654321", requestId: begin.RequestId);
 			Assert.Equal(AgentResultCodes.DuplicateConflict, (await k.Send(conflict)).ResultCode);
 			Assert.Equal(begin.RequestId, k.Manager.Current!.SessionId);
+		}
+
+		// ─── BeginCourierAssist ────────────────────────────────────────────────────
+
+		[Fact]
+		public async Task Courier_assist_enters_the_session_as_Agent_with_its_activity_and_kind_in_every_result()
+		{
+			var k = await StartKiosk();
+			var begin = k.Courier();
+
+			var started = await k.Send(begin);
+
+			Assert.Equal(AgentResultCodes.Completed, started.ResultCode);
+			Assert.Contains("Pomoć kuriru je počela", started.Message);
+			Assert.Equal(RemoteServiceKinds.CourierAssist, Read<RemoteServiceResult>(started).Kind);
+			Assert.Equal(S.RemoteService, k.M.State);
+			Assert.Equal(WorkflowStatusRules.AgentRole, k.Status.Current.Role);
+			Assert.Equal(RemoteServiceKinds.CourierAssist, k.Status.Current.Activity);
+			Assert.Equal(begin.RequestId, k.Status.Current.ActiveOperationId);
+			Assert.True(k.Manager.Current!.IsCourierAssist);
+			Assert.Empty(k.Manager.Current.Layout);
+
+			Assert.Equal(PresenceCodeResult.Accepted, await k.Manager.Current.SubmitPresenceCodeAsync(__code));
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(k.Open(begin.RequestId, [5]))).ResultCode);
+			await WaitUntilAsync(() => !k.Manager.Current!.IsOpening);
+
+			var live = await k.Send(k.Result(begin.RequestId, afterSequence: 1));
+			Assert.Equal(RemoteServiceKinds.CourierAssist, Read<RemoteServiceResult>(live).Kind);
+			Assert.Equal([5], Read<RemoteServiceResult>(live).Openings.Select(o => o.DoorNumber));
+
+			var end = await k.Send(k.End(begin.RequestId));
+			Assert.Equal(RemoteServiceKinds.CourierAssist, Read<RemoteServiceResult>(end).Kind);
+			Assert.Contains("Pomoć kuriru je završena", end.Message);
+			await WaitUntilAsync(() => k.C.Owner == null && k.M.State == S.Start);
+
+			var stored = await k.Send(k.Result(begin.RequestId, afterSequence: 5));
+			Assert.Equal(RemoteServiceKinds.CourierAssist, Read<RemoteServiceResult>(stored).Kind);
+			Assert.Equal(RemoteServiceKinds.CourierAssist, Read<RemoteServiceResult>(await k.Send(k.End(begin.RequestId))).Kind);
+		}
+
+		[Theory]
+		[InlineData(59, __code)]
+		[InlineData(1801, __code)]
+		[InlineData(300, "12345")]
+		[InlineData(300, "1234567")]
+		[InlineData(300, "12a456")]
+		[InlineData(300, null)]
+		public async Task Courier_assist_with_invalid_idle_timeout_or_code_is_InvalidRequest(int idle, string? code)
+		{
+			var k = await StartKiosk();
+			var payload = new JsonObject { ["idleTimeoutSeconds"] = idle, ["presenceCode"] = code };
+
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Request(AgentCommands.BeginCourierAssist, payload))).ResultCode);
+			Assert.Null(k.C.Owner);
+			Assert.Equal(S.Start, k.M.State);
+		}
+
+		[Theory]
+		[InlineData(60)]
+		[InlineData(1800)]
+		public async Task Courier_assist_accepts_the_same_idle_range_as_the_service_session(int idle)
+		{
+			var k = await StartKiosk();
+
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.Courier(idle: idle))).ResultCode);
+		}
+
+		[Fact]
+		public async Task Courier_assist_opens_exactly_one_door_from_the_portal()
+		{
+			var k = await StartKiosk();
+			var sessionId = await k.BeginActive(courier: true);
+
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(sessionId, all: true))).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(sessionId, [5, 6]))).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(sessionId, [5, 5]))).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidDoor, (await k.Send(k.Open(sessionId, [17]))).ResultCode);
+			Assert.Empty(k.Controller.Opened);
+
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(k.Open(sessionId, [16]))).ResultCode);
+			await WaitUntilAsync(() => !k.Manager.Current!.IsOpening);
+			Assert.Equal([16], k.Controller.Opened);
+		}
+
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public async Task Service_session_and_courier_assist_compete_for_the_kiosk_first_one_wins(bool courierFirst)
+		{
+			var k = await StartKiosk();
+			var first = courierFirst ? k.Courier() : k.Begin();
+			var second = courierFirst ? k.Begin() : k.Courier();
+
+			// Oba zahteva ulaze u dispatcher pre nego što prvi završi ulazak u workflow.
+			var firstResult = k.Dispatcher.Dispatch(first, __peer)!;
+			var secondResult = k.Dispatcher.Dispatch(second, __peer)!;
+
+			Assert.Equal(AgentResultCodes.Completed, (await firstResult.Pending!.WaitAsync(__wait)).ResultCode);
+			Assert.Equal(AgentResultCodes.Busy, secondResult.Pending is { } pending ? (await pending.WaitAsync(__wait)).ResultCode : secondResult.ResultCode);
+			Assert.Equal(first.RequestId, k.Manager.Current!.SessionId);
+			Assert.Equal(courierFirst, k.Manager.Current.IsCourierAssist);
+		}
+
+		/// <summary>Host koji ne uvodi sesiju u workflow (kiosk je u međuvremenu zauzet): rezervacija se oslobađa.</summary>
+		private sealed class RefusingHost(IRemoteServiceHost inner) : IRemoteServiceHost
+		{
+			public KioskLease? TryReserve(string source) => inner.TryReserve(source);
+			public void Release(KioskLease lease) => inner.Release(lease);
+			public Task<bool> StartAsync(KioskLease lease, RemoteServiceSession session)
+			{
+				inner.Release(lease);
+				return Task.FromResult(false);
+			}
+			public void End(KioskLease lease) => inner.End(lease);
+			public IReadOnlyList<int> GetUnavailableModules() => inner.GetUnavailableModules();
+			public Task PauseDoorWatcherAsync() => inner.PauseDoorWatcherAsync();
+		}
+
+		/// <summary>
+		/// Početak koji nije ušao u workflow je Busy i za ponovljen zahtev i za GetCommandResult, ne „već je počela" (Codex
+		/// 22.12.2026: zapis kraja PortalCancelled je bio Completed).
+		/// </summary>
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public async Task Start_refused_by_workflow_stays_Busy_for_repeats(bool courier)
+		{
+			var k = await StartKiosk(wrapHost: host => new RefusingHost(host));
+			var begin = courier ? k.Courier() : k.Begin();
+
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(begin)).ResultCode);
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(begin)).ResultCode);
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(k.Result(begin.RequestId))).ResultCode);
+			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.End(begin.RequestId))).ResultCode);
+			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
+			Assert.Equal(S.Start, k.M.State);
+		}
+
+		[Fact]
+		public async Task Repeated_courier_assist_returns_the_same_session_and_the_id_conflicts_with_the_other_start_command()
+		{
+			var k = await StartKiosk();
+			var begin = k.Courier();
+			await k.Send(begin);
+
+			var repeated = await k.Send(begin);
+			Assert.Equal(AgentResultCodes.Completed, repeated.ResultCode);
+			Assert.Equal(begin.RequestId, Read<RemoteServiceResult>(repeated).SessionId);
+			Assert.Contains("Pomoć kuriru je već počela", repeated.Message);
+
+			Assert.Equal(AgentResultCodes.DuplicateConflict, (await k.Send(k.Courier(code: "654321", requestId: begin.RequestId))).ResultCode);
+			Assert.Equal(AgentResultCodes.DuplicateConflict, (await k.Send(k.Begin(requestId: begin.RequestId))).ResultCode);
+			Assert.Equal(begin.RequestId, k.Manager.Current!.SessionId);
+		}
+
+		[Fact]
+		public async Task Service_session_id_conflicts_with_courier_assist()
+		{
+			var k = await StartKiosk();
+			var begin = k.Begin();
+			await k.Send(begin);
+
+			Assert.Equal(AgentResultCodes.DuplicateConflict, (await k.Send(k.Courier(requestId: begin.RequestId))).ResultCode);
+			Assert.False(k.Manager.Current!.IsCourierAssist);
+		}
+
+		[Fact]
+		public async Task Shutdown_and_other_starts_are_refused_during_courier_assist()
+		{
+			var k = await StartKiosk();
+			await k.BeginActive(courier: true);
+
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(k.Shutdown())).ResultCode);
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(k.Begin())).ResultCode);
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(k.Courier())).ResultCode);
+			Assert.Equal(0, k.ShutdownRequests);
+		}
+
+		[Theory]
+		[InlineData(AgentCommands.BeginRemoteService, RemoteServiceKinds.RemoteService)]
+		[InlineData(AgentCommands.BeginCourierAssist, RemoteServiceKinds.CourierAssist)]
+		public async Task Stored_session_without_kind_gets_it_from_its_start_command(string command, string kind)
+		{
+			var k = await StartKiosk();
+			// Zapis izdanja pre polja Kind.
+			var stored = new RemoteServiceResult { SessionId = "stara", Phase = RemoteServicePhases.Ended, EndMode = RemoteServiceEndModes.PortalConfirmed, LastSequence = 1 };
+			Assert.True(await k.Journal.SaveAsync(new AgentOperationRecord {
+				RequestId = "stara", Command = command, ResultCode = AgentResultCodes.Completed, Result = AgentJson.ToResult(stored), CreatedUtc = k.Time.Now,
+			}));
+
+			Assert.Equal(kind, Read<RemoteServiceResult>(await k.Send(k.Result("stara"))).Kind);
+			Assert.Equal(kind, Read<RemoteServiceResult>(await k.Send(k.End("stara"))).Kind);
 		}
 
 		// ─── OpenDoors ─────────────────────────────────────────────────────────────

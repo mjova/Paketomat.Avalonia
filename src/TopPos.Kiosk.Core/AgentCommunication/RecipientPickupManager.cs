@@ -94,14 +94,17 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (KioskReadiness.Rejection(_status.Current) is { } rejection) {
 				return rejection;
 			}
-			if (_status.Current.Operational != true) {
-				return new(AgentResultCodes.NotOperational, "Paketomat nije operativan.");
-			}
+			// Zauzetost pre operativnosti: servisna sesija i pomoć kuriru rezervišu kiosk i kad nije operativan, a suparnički
+			// početak dobija Busy (CourierAssist.md, „Istovremeni počeci"), ne razlog kvara.
 			var lease = _host.TryReserve($"Agent {AgentCommands.RecipientPickup} ({requestId})");
 			if (lease == null) {
 				var status = _status.Current;
 				return KioskReadiness.Rejection(status)
 					?? new(AgentResultCodes.Busy, $"Kiosk je zauzet: {status.WorkflowState}, vlasnik {KioskReadiness.DescribeRole(status.Role)}.");
+			}
+			if (_status.Current.Operational != true) {
+				_host.Release(lease);
+				return new(AgentResultCodes.NotOperational, "Paketomat nije operativan.");
 			}
 			var operation = new RecipientPickupOperation(requestId, fingerprint, payload.PresenceCode, _journal, _status, _logger);
 			// Zapis je u memoriji dnevnika pre povratka (ponovljen zahtev ga nalazi); upis na disk ide van ove niti.

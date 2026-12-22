@@ -311,6 +311,7 @@ namespace TopPos.Kiosk.UI
 			var agentCommands = new AgentCommandDispatcher([
 									new ShutdownApplicationHandler(statusSource, AcceptShutdownByAgent, RequestShutdownByAgent, microsoftLogger),
 									new BeginRemoteServiceHandler(remoteService),
+									new BeginCourierAssistHandler(remoteService),
 									new OpenDoorsHandler(remoteService),
 									new EndRemoteServiceHandler(remoteService),
 									new RecipientPickupHandler(recipientPickup),

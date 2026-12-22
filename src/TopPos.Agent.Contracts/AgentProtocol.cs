@@ -76,6 +76,13 @@ namespace TopPos.Agent.Contracts
 		/// <summary>Kraj servisne sesije (<see cref="EndRemoteServicePayload"/>); odgovor nosi konačan <see cref="RemoteServiceResult"/>.</summary>
 		public const string EndRemoteService = "EndRemoteService";
 		/// <summary>
+		/// Početak pomoći kuriru (<see cref="BeginCourierAssistPayload"/>): vrsta servisne sesije (<see cref="RemoteServiceKinds.CourierAssist"/>)
+		/// u kojoj operater iz portala otvara kuriru pred paketomatom jedna po jedna vrata. Kurir se prijavljuje kodom, a ekran
+		/// nema raspored ni dugmad za otvaranje. <see cref="OpenDoors"/>, <see cref="EndRemoteService"/> i <see cref="GetCommandResult"/>
+		/// rade kao u servisnoj sesiji; odgovor nosi <see cref="RemoteServiceResult"/>.
+		/// </summary>
+		public const string BeginCourierAssist = "BeginCourierAssist";
+		/// <summary>
 		/// Preuzimanje paketa umesto primaoca (<see cref="RecipientPickupPayload"/>): kiosk proverava podatke na serveru i otvara
 		/// vrata tek kad korisnik na ekranu potvrdi. Odgovor je <see cref="AgentResultCodes.InProgress"/>; faze i ishod
 		/// (<see cref="RecipientPickupResult"/>) se čitaju sa <see cref="GetCommandResult"/>.

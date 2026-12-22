@@ -161,6 +161,15 @@
     "RemoteServicePage.Box.DidNotOpen": "ne otvara se",
     "RemoteServicePage.Box.Unknown": "nepoznato",
     "RemoteServicePage.Box.ModuleUnavailable": "modul ne radi",
-    "RemoteServicePage.Box.NotStarted": "nije poslato"
+    "RemoteServicePage.Box.NotStarted": "nije poslato",
+    "RemoteServicePage.Courier.LoginTitle": "Pomoć operatera",
+    "RemoteServicePage.Courier.LoginInstructions": "Unesite kod od 6 cifara koji vam je operater rekao.",
+    "RemoteServicePage.Courier.CodePlaceholder": "(kod od operatera)",
+    "RemoteServicePage.Courier.ActiveTitle": "Operater je preuzeo kontrolu",
+    "RemoteServicePage.Courier.Locker": "Paketomat %s",
+    "RemoteServicePage.Courier.Opened": "Otvorena su vrata %s",
+    "RemoteServicePage.Courier.NotConfirmed": "Vrata %s nisu potvrdila otvaranje",
+    "RemoteServicePage.Courier.NotOpened": "Vrata %s nisu otvorena",
+    "RemoteServicePage.Courier.End": "Završio sam"
   }
 }

@@ -327,6 +327,65 @@ namespace TopPos.E2E.Tests.Scenarios
 			});
 		}
 
+		/// <summary>
+		/// Pomoć kuriru (BeginCourierAssist): prijava kodom od 6 cifara na tastaturi; ekran bez rasporeda i dugmadi za
+		/// otvaranje. Portal sme samo jedna vrata: sva vrata i više vrata se odbijaju bez otključavanja, a jedna vrata se otvaraju
+		/// tačno jednom i ekran to javlja. Kraj sa ekrana na „Završio sam" u dva dodira; rezultat nosi vrstu sesije.
+		/// </summary>
+		[SkippableFact]
+		public Task CourierAssist_LoginWithSixDigits_PortalOpensOneDoor_EndOnScreen()
+		{
+			var pipe = RequireAgent();
+			return KioskSession.RunAsync(nameof(CourierAssist_LoginWithSixDigits_PortalOpensOneDoor_EndOnScreen), output, WithPipe(pipe), async kiosk => {
+				await kiosk.WaitForLogLineAsync($"Agent pipe: server pokrenut ({pipe}", 0);
+				var session = NewId();
+				var mark = kiosk.Log.Mark();
+				var (exitCode, response) = await LocalSystemAgentClient.RemoteServiceAsync(kiosk, pipe, "--courier-assist-begin", PresenceCode, "--request-id", session);
+				Assert.True(exitCode == 0, $"BeginCourierAssist: izlaz test klijenta {exitCode}, odgovor {response?.ResultCode} — {response?.Message}");
+				var begun = AgentJson.ReadResult<RemoteServiceResult>(response!)!;
+				Assert.Equal((RemoteServiceKinds.CourierAssist, RemoteServicePhases.AwaitingTechnician), (begun.Kind, begun.Phase));
+				await kiosk.WaitForStateAsync(WorkflowState.RemoteService, mark);
+				await kiosk.Ui.WaitForPageAsync("RemoteServicePage");
+				Assert.Equal("Agent", (await WaitForBusyAsync(kiosk, busy: true))["Role"]!.GetValue<string>());
+				await kiosk.Ui.WaitForHiddenAsync("Header.Home");
+				Assert.Equal("Pomoć operatera", await kiosk.Ui.GetTextAsync("RemoteServicePage.LoginTitle"));
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TypeOnKeypadAsync(PresenceCode);
+				await kiosk.WaitForLogLineAsync($"{session}: kurir prijavljen kodom {PresenceCode}", mark);
+				await kiosk.Ui.WaitForAsync("RemoteServicePage.Courier.End");
+				Assert.Equal("Operater je preuzeo kontrolu", await kiosk.Ui.GetTextAsync("RemoteServicePage.Courier.Title"));
+				await kiosk.Ui.WaitForHiddenAsync("RemoteServicePage.OpenAll");
+
+				var unlockMark = await kiosk.Locker.MarkUnlocksAsync();
+				foreach (var doors in new[] { "all", "5,6", "5,5" }) {
+					var (refusedExit, refused) = await LocalSystemAgentClient.RemoteServiceAsync(kiosk, pipe, "--open-doors", session, doors);
+					Assert.Equal(5, refusedExit);
+					Assert.Equal(AgentResultCodes.InvalidRequest, refused?.ResultCode);
+				}
+				var opened = await OpenFromPortalAsync(kiosk, pipe, session, "5");
+				Assert.Equal([(5, DoorOpenSources.Portal, DoorOpenOutcomes.OpenConfirmed)], opened.Openings.Select(o => (o.DoorNumber, o.Source, o.Outcome)));
+				AssertEachDoorUnlockedOnce(await kiosk.Locker.GetUnlocksAsync(unlockMark), [5]);
+				await kiosk.Ui.WaitForTextAsync("Otvorena su vrata 5");
+
+				await kiosk.Locker.CloseDoorAsync(5);
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TapAsync("RemoteServicePage.Courier.End");
+				await kiosk.Ui.WaitForTextAsync("Vrata koja možda nisu zatvorena: 5");
+				Assert.Empty(kiosk.Log.TransitionsAfter(mark));
+				await kiosk.Ui.TapAsync("RemoteServicePage.Courier.End");
+				await kiosk.WaitForStateAsync(WorkflowState.Start, mark, TimeSpan.FromSeconds(30));
+				await kiosk.Ui.WaitForAsync("Header.Home");
+
+				var result = await SessionResultAsync(kiosk, pipe, session);
+				Assert.Equal((RemoteServiceKinds.CourierAssist, RemoteServicePhases.Ended, RemoteServiceEndModes.ScreenConfirmed),
+							 (result.Kind, result.Phase, result.EndMode));
+				Assert.Single(result.Openings);
+				Assert.Empty(result.DoorsNotClosed!);
+				await WaitForBusyAsync(kiosk, busy: false);
+			});
+		}
+
 		// ─── Koraci ───
 
 		private static string RequireAgent()

@@ -38,6 +38,21 @@
 			<Setter Property="Canvas.Left" Value="{Binding X}"/>
 			<Setter Property="Canvas.Top" Value="{Binding Y}"/>
 		</Style>
+		<!-- Pomoć kuriru: ishod poslednjeg otvaranja; neuspeh u boji upozorenja -->
+		<Style Selector="TextBlock.lastOpening">
+			<Setter Property="FontSize" Value="40"/>
+			<Setter Property="FontWeight" Value="Bold"/>
+			<Setter Property="Foreground" Value="{DynamicResource InformationForegroundColor}"/>
+			<Setter Property="TextWrapping" Value="Wrap"/>
+			<Setter Property="TextAlignment" Value="Center"/>
+			<Setter Property="HorizontalAlignment" Value="Center"/>
+		</Style>
+		<Style Selector="TextBlock.lastOpening.failed">
+			<Setter Property="Foreground" Value="{DynamicResource AccentedForegroundColor1}"/>
+		</Style>
+		<Style Selector=":is(UserControl).small TextBlock.lastOpening">
+			<Setter Property="FontSize" Value="30"/>
+		</Style>
 	</UserControl.Styles>
 	<!-- Providna pozadina: i dodir prazne površine pored crteža stiže do stranice (Touch, rok sesije) -->
 	<Panel Background="Transparent">
@@ -45,8 +60,8 @@
 		<Grid ColumnDefinitions="*,*" IsVisible="{Binding IsAwaitingTechnician}">
 			<Border Grid.Column="0" Classes="info" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="24" Margin="32 32 16 4">
 				<StackPanel>
-					<TextBlock Classes="title" Text="{Binding [RemoteServicePage.LoginTitle]}"/>
-					<TextBlock Classes="text" Text="{Binding [RemoteServicePage.LoginInstructions]}" Margin="4 16 4 8"/>
+					<TextBlock Classes="title" Text="{Binding LoginTitle}" AutomationProperties.AutomationId="RemoteServicePage.LoginTitle"/>
+					<TextBlock Classes="text" Text="{Binding LoginInstructions}" Margin="4 16 4 8"/>
 					<TextBlock Classes="text" Text="{Binding CountdownText}" AutomationProperties.AutomationId="RemoteServicePage.Countdown"/>
 					<TextBlock Classes="text" Text="{Binding AttemptsText}"/>
 					<TextBlock Text="{Binding NoticeText}" TextWrapping="Wrap" FontSize="22" FontWeight="Bold"
@@ -60,6 +75,36 @@
 				<c:NumericKeypad DataContext="{Binding Keypad}"/>
 			</Viewbox>
 		</Grid>
+
+		<!-- Pomoć kuriru, kurir je prijavljen: vrata otvara operater iz portala; ekran samo javlja ishod i nudi kraj -->
+		<DockPanel IsVisible="{Binding IsCourierActive}" LastChildFill="True">
+			<Border DockPanel.Dock="Bottom" Background="#E6EAF0" Padding="16,10">
+				<Grid ColumnDefinitions="*,Auto">
+					<TextBlock Grid.Column="0" Text="{Binding NoticeText}" FontSize="20" FontWeight="Bold" Foreground="#1B2733"
+							   TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0"
+							   AutomationProperties.AutomationId="RemoteServicePage.Courier.Notice"/>
+					<Button Grid.Column="1" Classes="animated"
+							Content="{Binding EndButtonText}"
+							IsEnabled="{Binding CanEnd}"
+							AutomationProperties.AutomationId="RemoteServicePage.Courier.End"
+							Command="{Binding EndCommand}"/>
+				</Grid>
+			</Border>
+			<Border Classes="info" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="32" Margin="32" MaxWidth="1000">
+				<StackPanel Spacing="12">
+					<TextBlock Classes="title" Text="{Binding CourierTitle}" AutomationProperties.AutomationId="RemoteServicePage.Courier.Title"/>
+					<TextBlock Classes="text" Text="{Binding CourierLockerText}" HorizontalAlignment="Center"/>
+					<TextBlock Classes="text" Text="{Binding InfoText}" HorizontalAlignment="Center"
+							   AutomationProperties.AutomationId="RemoteServicePage.Courier.Info"/>
+					<TextBlock Classes="lastOpening" Classes.failed="{Binding LastOpeningFailed}" Text="{Binding LastOpeningText}"
+							   AutomationProperties.AutomationId="RemoteServicePage.Courier.LastOpening"/>
+					<TextBlock Classes="text" Text="{Binding ModuleErrorText}" FontWeight="Bold" HorizontalAlignment="Center"
+							   Foreground="{DynamicResource AccentedForegroundColor1}"
+							   AutomationProperties.AutomationId="RemoteServicePage.Courier.ModuleError"/>
+					<TextBlock Classes="text" Text="{Binding CountdownText}" FontSize="16" HorizontalAlignment="Center"/>
+				</StackPanel>
+			</Border>
+		</DockPanel>
 
 		<!-- Serviser je prijavljen: raspored vrata, otvaranje i kraj -->
 		<DockPanel IsVisible="{Binding IsActive}" LastChildFill="True">

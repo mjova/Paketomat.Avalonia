@@ -19,7 +19,7 @@ namespace TopPos.AgentPipe.TestClient
 	/// izjave, uz <c>--expect-uid</c> i <c>--expect-exe</c> i nalog i izvršni fajl) i bez poklapanja ne šalje ništa.
 	/// Sa <c>--squat</c> radi kao lažni server koji zauzme ime pipe-a pre kioska (Linux: drži <c>agent.v1.lock</c>). Sa <c>--shutdown</c> šalje komandu
 	/// ShutdownApplication (kao Agent: pretplata, pa zahtev sa instancom iz Hello) i meri vreme do izlaska procesa kioska.
-	/// Komande servisne sesije (<c>--remote-service-begin</c>, <c>--open-doors</c>, <c>--remote-service-end</c>,
+	/// Komande servisne sesije (<c>--remote-service-begin</c>, <c>--courier-assist-begin</c>, <c>--open-doors</c>, <c>--remote-service-end</c>,
 	/// <c>--command-result</c>) i preuzimanja (<c>--recipient-pickup</c>) ispisuju odgovor i sažetak rezultata; sa <c>--watch</c>
 	/// klijent prati status i posle svake promene <c>operationSequence</c> pita <c>GetCommandResult</c>, kao Agent.
 	/// Izlazni kod: 0 uspeh, 2 pipe nije otvoren (ili ime nije zauzeto), 3 server je zatvorio vezu pre Hello, 4 greška protokola,
@@ -42,6 +42,7 @@ namespace TopPos.AgentPipe.TestClient
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] [--locker <id>] --shutdown <Restart|Stop|Install|Update>
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --squat <sekundi>
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --remote-service-begin <kod> (--layout <csv> | --layout-text <redovi>) [--idle <sekundi>] [--watch <sekundi>]
+					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --courier-assist-begin <kod> [--idle <sekundi>] [--watch <sekundi>]
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --open-doors <sessionId> <vrata|all> [--watch <sekundi>]
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --remote-service-end <sessionId>
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --command-result <requestId> [--after <redni broj>]
@@ -59,7 +60,8 @@ namespace TopPos.AgentPipe.TestClient
 					  --remote-service-begin  BeginRemoteService sa kodom prisustva; sessionId je RequestId iz ispisa
 					  --layout     raspored u CSV formatu Technician-a (DoorNumber;Size;Column;Row, zaglavlje se preskače)
 					  --layout-text isti raspored u argumentu, redovi odvojeni sa | (npr. 1;S;1;1|2;M;1;2)
-					  --idle       rok neaktivnosti posle prijave servisera (podrazumevano 600 s)
+					  --courier-assist-begin  BeginCourierAssist (pomoć kuriru) sa kodom prisustva; sessionId je RequestId iz ispisa
+					  --idle       rok neaktivnosti posle prijave (podrazumevano 600 s, za pomoć kuriru 300 s)
 					  --open-doors OpenDoors: vrata odvojena zarezom (npr. 1,2,9) ili all
 					  --remote-service-end    EndRemoteService (serviser je u portalu potvrdio da je zatvorio vrata)
 					  --command-result        GetCommandResult, bez ClientInstanceId i roka (radi i posle restarta kioska)
@@ -238,6 +240,13 @@ namespace TopPos.AgentPipe.TestClient
 											PresenceCode = options.Argument,
 										}, AgentJson.Options);
 					break;
+				case AgentCommands.BeginCourierAssist:
+					request = NewRequest(hello, lockerId, options.Command);
+					request.Payload = JsonSerializer.SerializeToElement(new BeginCourierAssistPayload {
+											IdleTimeoutSeconds = options.IdleSeconds,
+											PresenceCode = options.Argument,
+										}, AgentJson.Options);
+					break;
 				case AgentCommands.OpenDoors:
 					request = NewRequest(hello, lockerId, options.Command);
 					request.Payload = JsonSerializer.SerializeToElement(new OpenDoorsPayload {
@@ -263,7 +272,7 @@ namespace TopPos.AgentPipe.TestClient
 				request.RequestId = options.RequestId;
 			}
 			// v4: Begin i preuzimanje se prate po konačnom RequestId-u (v2 ga je uzimao pre --request-id).
-			if (options.Command is AgentCommands.BeginRemoteService or AgentCommands.RecipientPickup) {
+			if (options.Command is AgentCommands.BeginRemoteService or AgentCommands.BeginCourierAssist or AgentCommands.RecipientPickup) {
 				tracked = request.RequestId;
 			}
 			request.Reason ??= $"TopPos.AgentPipe.TestClient {options.Command}";
@@ -389,7 +398,7 @@ namespace TopPos.AgentPipe.TestClient
 			}
 			else if (result.TryGetProperty("phase", out _)) {
 				var session = AgentJson.ReadResult<RemoteServiceResult>(response)!;
-				Console.WriteLine($"    sesija {session.SessionId}: faza {session.Phase}, kraj {session.EndMode ?? "-"}, pogrešnih kodova {session.FailedAuthAttempts}, " +
+				Console.WriteLine($"    sesija {session.SessionId} ({session.Kind}): faza {session.Phase}, kraj {session.EndMode ?? "-"}, pogrešnih kodova {session.FailedAuthAttempts}, " +
 								  $"LastSequence {session.LastSequence}, HasMore {session.HasMore}");
 				if (session.IgnoredDoors.Count > 0 || session.UnavailableModulesAtStart.Count > 0) {
 					Console.WriteLine($"    izbačena vrata [{string.Join(", ", session.IgnoredDoors)}], nedostupni moduli pri početku [{string.Join(", ", session.UnavailableModulesAtStart)}]");
@@ -536,7 +545,8 @@ namespace TopPos.AgentPipe.TestClient
 				string? pipe = null, socket = null, statusLock = null, expectedExecutable = null;
 				string? locker = null, shutdown = null, layoutFile = null, layoutText = null, requestId = null, resultFile = null;
 				bool printResult = false;
-				int subscribe = 0, squat = 0, idle = 600, watch = 0, after = -1;
+				int subscribe = 0, squat = 0, watch = 0, after = -1;
+				int? idle = null;
 				uint? expectedUid = null;
 				RemoteServiceOptions? remote = null;
 				List<int>? doors = null;
@@ -558,6 +568,7 @@ namespace TopPos.AgentPipe.TestClient
 						case "--shutdown" when next != null: shutdown = next; i++; break;
 						// Kod, vrata i raspored se šalju kakvi su zadati; proverava ih kiosk.
 						case "--remote-service-begin" when next != null: remote = new(AgentCommands.BeginRemoteService, next); i++; break;
+						case "--courier-assist-begin" when next != null: remote = new(AgentCommands.BeginCourierAssist, next); i++; break;
 						case "--open-doors" when next != null && second != null:
 							remote = new(AgentCommands.OpenDoors, next);
 							doors = ParseDoors(second);
@@ -575,7 +586,7 @@ namespace TopPos.AgentPipe.TestClient
 						case "--layout" when next != null: layoutFile = next; i++; break;
 						case "--layout-text" when next != null: layoutText = next; i++; break;
 						case "--print-result": printResult = true; break;
-						case "--idle" when next != null && int.TryParse(next, out idle): i++; break;
+						case "--idle" when next != null && int.TryParse(next, out var idleSeconds): idle = idleSeconds; i++; break;
 						case "--after" when next != null && int.TryParse(next, out after): i++; break;
 						case "--watch" when next != null && int.TryParse(next, out watch): i++; break;
 						case "--request-id" when next != null: requestId = next; i++; break;
@@ -602,7 +613,7 @@ namespace TopPos.AgentPipe.TestClient
 					expectedUid = SudoUid;
 				}
 				if (remote != null) {
-					remote.IdleSeconds = idle;
+					remote.IdleSeconds = idle ?? (remote.Command == AgentCommands.BeginCourierAssist ? CourierAssistLimits.DefaultIdleTimeoutSeconds : 600);
 					remote.Doors = doors;
 					remote.AfterSequence = after >= 0 ? after : null;
 					remote.WatchSeconds = watch;

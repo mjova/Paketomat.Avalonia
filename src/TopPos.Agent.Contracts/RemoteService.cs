@@ -19,6 +19,38 @@ namespace TopPos.Agent.Contracts
 		public string PresenceCode { get; set; } = "";
 	}
 
+	/// <summary>
+	/// Parametri komande <see cref="AgentCommands.BeginCourierAssist"/>: pomoć kuriru. Rok neaktivnosti je u opsegu
+	/// <see cref="RemoteServiceLimits"/> (portal šalje <see cref="CourierAssistLimits.DefaultIdleTimeoutSeconds"/>), a kod ima
+	/// tačno <see cref="CourierAssistLimits.PresenceCodeLength"/> cifara, jer ga operater diktira preko telefona.
+	/// </summary>
+	public class BeginCourierAssistPayload
+	{
+		/// <summary>Rok neaktivnosti posle prijave kurira, u sekundama.</summary>
+		public int IdleTimeoutSeconds { get; set; }
+
+		/// <summary>Jednokratni kod sesije (<see cref="CourierAssistLimits.PresenceCodeLength"/> cifara) kojim se kurir prijavljuje na ekranu kioska.</summary>
+		public string PresenceCode { get; set; } = "";
+	}
+
+	/// <summary>Vrste servisne sesije (<see cref="RemoteServiceResult.Kind"/>); ista imena nosi i <see cref="KioskStatus.Activity"/> dok sesija traje.</summary>
+	public static class RemoteServiceKinds
+	{
+		/// <summary>Servisna sesija (<see cref="AgentCommands.BeginRemoteService"/>).</summary>
+		public const string RemoteService = "RemoteService";
+		/// <summary>Pomoć kuriru (<see cref="AgentCommands.BeginCourierAssist"/>).</summary>
+		public const string CourierAssist = "CourierAssist";
+	}
+
+	/// <summary>Granice pomoći kuriru; ostale (rok prijave, broj pokušaja, opseg roka neaktivnosti) su <see cref="RemoteServiceLimits"/>.</summary>
+	public static class CourierAssistLimits
+	{
+		/// <summary>Kod prisustva ima tačno ovoliko cifara.</summary>
+		public const int PresenceCodeLength = 6;
+		/// <summary>Rok neaktivnosti koji šalje portal.</summary>
+		public const int DefaultIdleTimeoutSeconds = 300;
+	}
+
 	/// <summary>Jedna pozicija rasporeda (isti oblik kao CSV rasporeda u <c>TopPos.Technician</c>: DoorNumber;Size;Column;Row).</summary>
 	public class LayoutBox
 	{
@@ -44,10 +76,13 @@ namespace TopPos.Agent.Contracts
 		public static readonly IReadOnlyList<string> All = [S, M, L];
 	}
 
-	/// <summary>Parametri komande <see cref="AgentCommands.OpenDoors"/>. Zadaje se ili <see cref="DoorNumbers"/>, ili <see cref="All"/>.</summary>
+	/// <summary>
+	/// Parametri komande <see cref="AgentCommands.OpenDoors"/>. Zadaje se ili <see cref="DoorNumbers"/>, ili <see cref="All"/>. U
+	/// pomoći kuriru (<see cref="RemoteServiceKinds.CourierAssist"/>) tačno jedna vrata, bez <see cref="All"/>.
+	/// </summary>
 	public class OpenDoorsPayload
 	{
-		/// <summary><see cref="AgentRequest.RequestId"/> komande <see cref="AgentCommands.BeginRemoteService"/>.</summary>
+		/// <summary><see cref="AgentRequest.RequestId"/> komande <see cref="AgentCommands.BeginRemoteService"/> ili <see cref="AgentCommands.BeginCourierAssist"/>.</summary>
 		public string SessionId { get; set; } = "";
 
 		public List<int>? DoorNumbers { get; set; }
@@ -93,6 +128,9 @@ namespace TopPos.Agent.Contracts
 	public class RemoteServiceResult
 	{
 		public string SessionId { get; set; } = "";
+
+		/// <summary><see cref="RemoteServiceKinds"/>; na svakoj strani rezultata.</summary>
+		public string Kind { get; set; } = "";
 
 		/// <summary><see cref="RemoteServicePhases"/>.</summary>
 		public string Phase { get; set; } = "";

@@ -11,6 +11,10 @@ namespace TopPos.Kiosk.ViewModels
 	/// skenera), zatim crtež rasporeda kao u <c>TopPos.Technician</c> (vertikale, boksovi po redu, visina po veličini) sa
 	/// otvaranjem pojedinačnih vrata, vertikale ili svih vrata, i kraj u dva dodira.
 	///
+	/// Pomoć kuriru (<see cref="RemoteServiceSession.IsCourierAssist"/>) je ista stranica sa drugim prikazom: prijava kurira
+	/// kodom od <see cref="CourierAssistLimits.PresenceCodeLength"/> cifara, zatim samo „Operater je preuzeo kontrolu", ishod
+	/// poslednjeg otvaranja iz portala, kvar modula i „Završio sam" u dva dodira — bez rasporeda i dugmadi za otvaranje.
+	///
 	/// Stanje se čita iz sesije pri svakoj njenoj promeni i jednom u sekundi (odbrojavanje). Promene sesije stižu sa
 	/// pool niti, a svojstva se menjaju i odatle (v4: PropertyChanged ide na UI nit kroz UiThread); kolekcije se prave jednom, pri
 	/// vezivanju sesije, pre prikaza stranice.
@@ -36,23 +40,63 @@ namespace TopPos.Kiosk.ViewModels
 			_barcodeScannerClient = barcodeScannerClient;
 			_lockerId = lockerId;
 			_timeProvider = timeProvider ?? TimeProvider.System;
-			this.Keypad = new NumericKeypadViewModel(langManager, "RemoteServicePage.CodePlaceholder") {
+			_serviceKeypad = new NumericKeypadViewModel(langManager, "RemoteServicePage.CodePlaceholder") {
 								MinimumCodeLength = RemoteServiceLimits.MinPresenceCodeLength,
 								MaximumCodeLength = RemoteServiceLimits.MaxPresenceCodeLength,
 							};
+			// Kod pomoći kuriru operater diktira preko telefona: tačno 6 cifara.
+			_courierKeypad = new NumericKeypadViewModel(langManager, "RemoteServicePage.Courier.CodePlaceholder") {
+								RequiredCodeLength = CourierAssistLimits.PresenceCodeLength,
+								MaximumCodeLength = CourierAssistLimits.PresenceCodeLength,
+							};
+			_keypad = _serviceKeypad;
 			this.OpenAllCommand = AsyncCommand.Create(() => OpenAsync(null, all: true));
 			this.EndCommand = AsyncCommand.Create(EndAsync);
 		}
 
-		public NumericKeypadViewModel Keypad { get; }
+		private readonly NumericKeypadViewModel _serviceKeypad;
+		private readonly NumericKeypadViewModel _courierKeypad;
+
+		private NumericKeypadViewModel _keypad;
+		/// <summary>Tastatura prijave za vrstu sesije (menja je <see cref="Bind"/>).</summary>
+		public NumericKeypadViewModel Keypad {
+			get => _keypad;
+			private set => SetProperty(ref _keypad, value);
+		}
+
+		private bool _isCourierAssist;
+		/// <summary>Sesija je pomoć kuriru (<see cref="RemoteServiceKinds.CourierAssist"/>).</summary>
+		public bool IsCourierAssist {
+			get => _isCourierAssist;
+			private set {
+				if (SetProperty(ref _isCourierAssist, value)) {
+					OnPropertyChanged(nameof(LoginTitle));
+					OnPropertyChanged(nameof(LoginInstructions));
+				}
+			}
+		}
 
 		/// <summary>Naslov posle prijave servisera, sa brojem paketomata.</summary>
 		public string ActiveTitle => this["RemoteServicePage.ActiveTitle"].Replace("%s", _lockerId);
+
+		/// <summary>Pomoć kuriru posle prijave: operater otvara vrata iz portala.</summary>
+		public string CourierTitle => this["RemoteServicePage.Courier.ActiveTitle"];
+
+		/// <summary>Broj paketomata ispod naslova pomoći kuriru (kurir ga čita operateru).</summary>
+		public string CourierLockerText => this["RemoteServicePage.Courier.Locker"].Replace("%s", _lockerId);
+
+		public string LoginTitle => this[_isCourierAssist ? "RemoteServicePage.Courier.LoginTitle" : "RemoteServicePage.LoginTitle"];
+
+		public string LoginInstructions => this[_isCourierAssist ? "RemoteServicePage.Courier.LoginInstructions" : "RemoteServicePage.LoginInstructions"];
 
 		protected override void OnLanguageChanged()
 		{
 			base.OnLanguageChanged();
 			OnPropertyChanged(nameof(ActiveTitle));
+			OnPropertyChanged(nameof(CourierTitle));
+			OnPropertyChanged(nameof(CourierLockerText));
+			OnPropertyChanged(nameof(LoginTitle));
+			OnPropertyChanged(nameof(LoginInstructions));
 		}
 
 		public IAsyncCommand OpenAllCommand { get; }
@@ -95,6 +139,34 @@ namespace TopPos.Kiosk.ViewModels
 		public bool IsActive {
 			get => _isActive;
 			private set => SetProperty(ref _isActive, value);
+		}
+
+		private bool _isCourierActive;
+		/// <summary>Kurir je prijavljen: poruke i „Završio sam", bez rasporeda.</summary>
+		public bool IsCourierActive {
+			get => _isCourierActive;
+			private set => SetProperty(ref _isCourierActive, value);
+		}
+
+		private bool _canEnd;
+		/// <summary>Dugme kraja radi dok nijedno otvaranje ne teče i sesija se ne završava.</summary>
+		public bool CanEnd {
+			get => _canEnd;
+			private set => SetProperty(ref _canEnd, value);
+		}
+
+		private string? _lastOpeningText;
+		/// <summary>Pomoć kuriru: ishod poslednjeg otvaranja iz portala („Otvorena su vrata 5").</summary>
+		public string? LastOpeningText {
+			get => _lastOpeningText;
+			private set => SetProperty(ref _lastOpeningText, value);
+		}
+
+		private bool _lastOpeningFailed;
+		/// <summary>Poslednje otvaranje nije potvrđeno (drugi izgled poruke).</summary>
+		public bool LastOpeningFailed {
+			get => _lastOpeningFailed;
+			private set => SetProperty(ref _lastOpeningFailed, value);
 		}
 
 		private bool _canOpen;
@@ -149,6 +221,8 @@ namespace TopPos.Kiosk.ViewModels
 			Unbind();
 			_session = session;
 			_endConfirmPending = false;
+			this.IsCourierAssist = session.IsCourierAssist;
+			this.Keypad = session.IsCourierAssist ? _courierKeypad : _serviceKeypad;
 			BuildLayout(session);
 			this.NoticeText = null;
 			session.Changed += OnSessionChanged;
@@ -237,8 +311,13 @@ namespace TopPos.Kiosk.ViewModels
 				}
 
 				this.IsAwaitingTechnician = phase == RemoteServicePhases.AwaitingTechnician && !ending;
-				this.IsActive = phase == RemoteServicePhases.Active || (ending && session.LastOutcomeByDoor.Count > 0);
-				this.CanOpen = phase == RemoteServicePhases.Active && !ending && !opening;
+				// Pomoć kuriru posle prijave ostaje na svom ekranu do kraja (i dok se čita stanje vrata).
+				bool active = phase == RemoteServicePhases.Active || (ending && session.LastOutcomeByDoor.Count > 0);
+				bool courierActive = session.IsCourierAssist && (phase == RemoteServicePhases.Active || (ending && session.IsAuthenticated));
+				this.IsActive = active && !session.IsCourierAssist;
+				this.IsCourierActive = courierActive;
+				this.CanOpen = phase == RemoteServicePhases.Active && !ending && !opening && !session.IsCourierAssist;
+				this.CanEnd = phase == RemoteServicePhases.Active && !ending && !opening;
 				this.AttemptsText = this["RemoteServicePage.AttemptsLeft"].Replace("%s", $"{session.RemainingAuthAttempts}");
 				this.CountdownText = ending ? null
 					: phase == RemoteServicePhases.AwaitingTechnician
@@ -251,7 +330,11 @@ namespace TopPos.Kiosk.ViewModels
 				var failedModules = session.FailedModules;
 				this.ModuleErrorText = failedModules.Count == 0 ? null
 					: this["RemoteServicePage.ModuleError"].Replace("%s", string.Join(", ", failedModules));
-				this.EndButtonText = _endConfirmPending ? this["RemoteServicePage.EndConfirm"] : this["RemoteServicePage.End"];
+				this.EndButtonText = _endConfirmPending ? this["RemoteServicePage.EndConfirm"]
+									: this[session.IsCourierAssist ? "RemoteServicePage.Courier.End" : "RemoteServicePage.End"];
+				var lastOpening = session.IsCourierAssist ? session.LastOpening : null;
+				this.LastOpeningFailed = lastOpening is { Outcome: not DoorOpenOutcomes.OpenConfirmed };
+				this.LastOpeningText = lastOpening == null ? null : LastOpeningTextOf(lastOpening);
 
 				var outcomes = session.LastOutcomeByDoor;
 				foreach (var box in _boxesByDoor.Values) {
@@ -352,6 +435,13 @@ namespace TopPos.Kiosk.ViewModels
 				: this["RemoteServicePage.EndPromptDoorsOpen"].Replace("%s", string.Join(", ", possiblyOpen));
 			Refresh();
 		}
+
+		// Pomoć kuriru: šta je kurir upravo dobio. Kvar modula ima i svoju poruku (ModuleErrorText).
+		private string LastOpeningTextOf(DoorOpening opening) => this[opening.Outcome switch {
+			DoorOpenOutcomes.OpenConfirmed => "RemoteServicePage.Courier.Opened",
+			DoorOpenOutcomes.OpenNotConfirmed or DoorOpenOutcomes.OutcomeUnknown => "RemoteServicePage.Courier.NotConfirmed",
+			_ => "RemoteServicePage.Courier.NotOpened",
+		}].Replace("%s", $"{opening.DoorNumber}");
 
 		private static RemoteServiceBoxState StateOf(string outcome) => outcome switch {
 			DoorOpenOutcomes.OpenConfirmed => RemoteServiceBoxState.Open,

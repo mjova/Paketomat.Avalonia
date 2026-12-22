@@ -48,8 +48,10 @@ namespace TopPos.Kiosk.AgentCommunication
 	}
 
 	/// <summary>
-	/// Servisne sesije kiosk-a (najviše jedna u isto vreme): početak, otvaranje i kraj iz portala, ponovljeni zahtevi iz
-	/// dnevnika i rezultati za <see cref="AgentCommands.GetCommandResult"/>. Handleri komandi su tanki adapteri oko ove klase;
+	/// Servisne sesije kiosk-a (najviše jedna u isto vreme, bilo koje vrste: <see cref="RemoteServiceKinds"/>): početak,
+	/// otvaranje i kraj iz portala, ponovljeni zahtevi iz dnevnika i rezultati za <see cref="AgentCommands.GetCommandResult"/>.
+	/// Servisna sesija i pomoć kuriru se razlikuju samo po početku (<see cref="Begin"/>, <see cref="BeginCourierAssist"/>);
+	/// ostale komande prepoznaju sesiju po ID-u, bez obzira na vrstu. Handleri komandi su tanki adapteri oko ove klase;
 	/// stranica sesije radi direktno sa <see cref="RemoteServiceSession"/>.
 	///
 	/// Metode komandi se pozivaju pod lock-om dispatcher-a: odluka (provere, rezervacija, upis u memoriju dnevnika) je
@@ -88,6 +90,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		public static IReadOnlyDictionary<string, Func<AgentOperationRecord, AgentOperationRecord>> Recoverers { get; }
 			= new Dictionary<string, Func<AgentOperationRecord, AgentOperationRecord>> {
 				[AgentCommands.BeginRemoteService] = RemoteServiceSession.RecoverSessionRecord,
+				[AgentCommands.BeginCourierAssist] = RemoteServiceSession.RecoverSessionRecord,
 			};
 
 		/// <summary>Sesija koja traje (i dok se završava), ili null.</summary>
@@ -150,7 +153,28 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (ValidateLayout(payload.Layout!, _settings.LockerBoxCount, out var layout, out var ignoredDoors) is { } layoutError) {
 				return new(AgentResultCodes.InvalidDoor, layoutError);
 			}
-			var lease = _host.TryReserve($"Agent {AgentCommands.BeginRemoteService} ({sessionId})");
+			return BeginSession(RemoteServiceKinds.RemoteService, sessionId, payload.PresenceCode, payload.IdleTimeoutSeconds, layout, ignoredDoors, fingerprint);
+		}
+
+		/// <summary><see cref="AgentCommands.BeginCourierAssist"/>: isti uslovi i tok kao servisna sesija, bez rasporeda.</summary>
+		public AgentCommandResult BeginCourierAssist(string sessionId, BeginCourierAssistPayload payload, string fingerprint)
+		{
+			if (KioskReadiness.Rejection(_status.Current) is { } rejection) {
+				return rejection;
+			}
+			return BeginSession(RemoteServiceKinds.CourierAssist, sessionId, payload.PresenceCode, payload.IdleTimeoutSeconds, [], [], fingerprint);
+		}
+
+		/// <summary>Otisak sadržaja za log i dnevnik: kod samo kao heš (dnevnik ne čuva kod).</summary>
+		public static string DescribeBegin(BeginCourierAssistPayload payload)
+			=> $"idle={payload.IdleTimeoutSeconds} s, kod={Hash(payload.PresenceCode)}";
+
+		// Rezervacija kiosk-a je jedini sudija između istovremenih početaka (servisna sesija, pomoć kuriru, preuzimanje): prvi
+		// dobija kiosk, ostali Busy.
+		private AgentCommandResult BeginSession(string kind, string sessionId, string presenceCode, int idleTimeoutSeconds,
+												IReadOnlyList<LayoutBox> layout, IReadOnlyList<int> ignoredDoors, string fingerprint)
+		{
+			var lease = _host.TryReserve($"Agent {RemoteServiceSession.StartCommandOf(kind)} ({sessionId})");
 			if (lease == null) {
 				var status = _status.Current;
 				return KioskReadiness.Rejection(status)
@@ -158,8 +182,9 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 			var options = new RemoteServiceSessionOptions {
 				SessionId = sessionId,
-				PresenceCode = payload.PresenceCode,
-				IdleTimeout = TimeSpan.FromSeconds(payload.IdleTimeoutSeconds),
+				Kind = kind,
+				PresenceCode = presenceCode,
+				IdleTimeout = TimeSpan.FromSeconds(idleTimeoutSeconds),
 				LockerBoxCount = _settings.LockerBoxCount,
 				Layout = layout,
 				IgnoredDoors = ignoredDoors,
@@ -184,13 +209,17 @@ namespace TopPos.Kiosk.AgentCommunication
 			return AgentCommandResult.Deferred(starting);
 		}
 
-		/// <summary>Ponovljen <see cref="AgentCommands.BeginRemoteService"/>: tekuće stanje sesije iz memorije ili dnevnika.</summary>
-		public AgentCommandResult? RepeatBegin(string sessionId, string fingerprint)
+		/// <summary>
+		/// Ponovljen početak (<paramref name="command"/>: <see cref="AgentCommands.BeginRemoteService"/> ili
+		/// <see cref="AgentCommands.BeginCourierAssist"/>): tekuće stanje sesije iz memorije ili dnevnika. ID sesije druge vrste →
+		/// <see cref="AgentResultCodes.DuplicateConflict"/>.
+		/// </summary>
+		public AgentCommandResult? RepeatBegin(string sessionId, string command, string fingerprint)
 		{
 			if (!_journal.TryGet(sessionId, out var record)) {
 				return null;
 			}
-			if (record.Command != AgentCommands.BeginRemoteService || record.Fingerprint != fingerprint) {
+			if (record.Command != command || record.Fingerprint != fingerprint) {
 				return new(AgentResultCodes.DuplicateConflict, "Isti RequestId je već prihvaćen sa drugačijim sadržajem.");
 			}
 			lock (_lock) {
@@ -198,11 +227,12 @@ namespace TopPos.Kiosk.AgentCommunication
 					return AgentCommandResult.Deferred(starting);
 				}
 			}
+			var already = $"{RemoteServiceSession.Describe(RemoteServiceSession.KindOf(command))} je već počela.";
 			if (Find(sessionId) is { } live) {
-				return Completed(live.GetResult(), "Servisna sesija je već počela.");
+				return Completed(live.GetResult(), already);
 			}
 			return record.ResultCode is AgentResultCodes.InProgress or AgentResultCodes.Completed
-				? Completed(ReadSessionResult(record, afterSequence: null), "Servisna sesija je već počela.")
+				? Completed(ReadSessionResult(record, afterSequence: null), already)
 				: new(record.ResultCode, record.Message);
 		}
 
@@ -217,12 +247,17 @@ namespace TopPos.Kiosk.AgentCommunication
 				session.Dispose();
 				_host.Release(lease);
 				ClearCurrent(session);
-				return new(AgentResultCodes.InternalError, "Dnevnik operacija nije dostupan; servisna sesija nije počela.");
+				return new(AgentResultCodes.InternalError, $"Dnevnik operacija nije dostupan; {Lower(session.Kind)} nije počela.");
 			}
 			if (!await _host.StartAsync(lease, session).ConfigureAwait(false)) {
 				_logger?.LogWarning($"{nameof(RemoteServiceManager)}: sesija {session.SessionId} nije ušla u workflow; završava se kao {RemoteServiceEndModes.PortalCancelled}.");
 				await session.EndFromPortalAsync().ConfigureAwait(false);
-				return new(AgentResultCodes.Busy, "Kiosk je u međuvremenu zauzet; servisna sesija nije počela.");
+				var busy = new AgentCommandResult(AgentResultCodes.Busy, $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.");
+				// Ponovljen početak i GetCommandResult moraju da dobiju isto odbijanje, ne „već je počela" (zapis kraja je Completed).
+				if (_journal.TryGet(session.SessionId, out var ended)) {
+					await _journal.SaveAsync(ended with { ResultCode = busy.ResultCode, Message = busy.Message }).ConfigureAwait(false);
+				}
+				return busy;
 			}
 			var result = session.GetResult();
 			var notes = new List<string>();
@@ -232,9 +267,11 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (result.IgnoredDoors.Count > 0) {
 				notes.Add($"vrata kojih na kiosku nema (izbačena iz rasporeda): {string.Join(", ", result.IgnoredDoors)}");
 			}
-			return Completed(result, notes.Count == 0 ? "Servisna sesija je počela; čeka se prijava servisera." :
-														$"Servisna sesija je počela; čeka se prijava servisera ({string.Join("; ", notes)}).");
+			var started = session.IsCourierAssist ? "Pomoć kuriru je počela; čeka se prijava kurira" : "Servisna sesija je počela; čeka se prijava servisera";
+			return Completed(result, notes.Count == 0 ? $"{started}." : $"{started} ({string.Join("; ", notes)}).");
 		}
+
+		private static string Lower(string kind) => kind == RemoteServiceKinds.CourierAssist ? "pomoć kuriru" : "servisna sesija";
 
 		private void OnEnded(RemoteServiceSession session, KioskLease lease)
 		{
@@ -308,9 +345,10 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (Find(sessionId) is { } session) {
 				return AgentCommandResult.Deferred(MapEnd(session.EndFromPortalAsync()));
 			}
-			if (_journal.TryGet(sessionId, out var record) && record.Command == AgentCommands.BeginRemoteService && record.IsFinished
+			if (_journal.TryGet(sessionId, out var record) && RemoteServiceSession.IsStartCommand(record.Command) && record.IsFinished
 				&& record.ResultCode == AgentResultCodes.Completed) {
-				return Completed(ReadSessionResult(record, afterSequence: null), "Servisna sesija je već završena.");
+				return Completed(ReadSessionResult(record, afterSequence: null),
+								 $"{RemoteServiceSession.Describe(RemoteServiceSession.KindOf(record.Command))} je već završena.");
 			}
 			return new(AgentResultCodes.NoServiceSession, "Servisna sesija ne postoji ili je završena.");
 		}
@@ -332,7 +370,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			var (code, result) = await end.ConfigureAwait(false);
 			return code == AgentResultCodes.Busy
 				? new(AgentResultCodes.Busy, "Otvaranje je u toku; sesija se završava posle njega.")
-				: Completed(result!, $"Servisna sesija je završena ({result!.EndMode}).");
+				: Completed(result!, $"{RemoteServiceSession.Describe(result!.Kind)} je završena ({result.EndMode}).");
 		}
 
 		// ─── GetCommandResult ──────────────────────────────────────────────────
@@ -345,6 +383,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 			switch (record.Command) {
 				case AgentCommands.BeginRemoteService:
+				case AgentCommands.BeginCourierAssist:
 					if (Find(requestId) is { } live) {
 						return new(AgentResultCodes.InProgress, null) { Result = ToResult(live.GetResult(afterSequence)) };
 					}
@@ -372,9 +411,13 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		// ─── pomoćno ───────────────────────────────────────────────────────────
 
+		// Zapis pre polja Kind (izdanja pre pomoći kuriru) dobija vrstu po početnoj komandi.
 		private static RemoteServiceResult? ReadSessionResult(AgentOperationRecord record, int? afterSequence, bool page = true)
 		{
 			var full = record.Result is { ValueKind: JsonValueKind.Object } json ? json.Deserialize<RemoteServiceResult>(AgentJson.Options) : null;
+			if (full != null && string.IsNullOrEmpty(full.Kind)) {
+				full.Kind = RemoteServiceSession.KindOf(record.Command);
+			}
 			return full == null || !page ? full : RemoteServiceSession.Page(full, afterSequence);
 		}
 
