@@ -231,6 +231,11 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (Find(sessionId) is { } live) {
 				return Completed(live.GetResult(), already);
 			}
+			// Početak se mogao završiti (i biti odbijen) između prvog čitanja i provere iznad: sesija upisuje konačan zapis u
+			// memoriju dnevnika pre nego što se skloni iz _current/_starting, pa ponovno čitanje daje konačan ishod, ne InProgress.
+			if (!_journal.TryGet(sessionId, out record)) {
+				return null;
+			}
 			return record.ResultCode is AgentResultCodes.InProgress or AgentResultCodes.Completed
 				? Completed(ReadSessionResult(record, afterSequence: null), already)
 				: new(record.ResultCode, record.Message);
@@ -252,16 +257,12 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (!await _host.StartAsync(lease, session).ConfigureAwait(false)) {
 				_logger?.LogWarning($"{nameof(RemoteServiceManager)}: sesija {session.SessionId} nije ušla u workflow; završava se kao {RemoteServiceEndModes.PortalCancelled}.");
 				// Jedini završni zapis nosi Busy: ponovljen početak i GetCommandResult dobijaju isto odbijanje, ne „već je počela".
-				var busyMessage = $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.";
-				if (await session.AbortStartAsync(AgentResultCodes.Busy, busyMessage).ConfigureAwait(false)) {
-					return new(AgentResultCodes.Busy, busyMessage);
-				}
-				// Kraj nije upisan na disk: isti ishod kao kad dnevnik nije dostupan na početku (memorija dnevnika ga čuva do restarta).
-				var failedMessage = $"Dnevnik operacija nije dostupan; {Lower(session.Kind)} nije počela.";
-				if (_journal.TryGet(session.SessionId, out var ended)) {
-					await _journal.SaveAsync(ended with { ResultCode = AgentResultCodes.InternalError, Message = failedMessage }).ConfigureAwait(false);
-				}
-				return new(AgentResultCodes.InternalError, failedMessage);
+				// Kraj nije upisan na disk → InternalError, kao kad dnevnik nije dostupan na početku; sesija ga upisuje u memoriju
+				// dnevnika pre objave kraja.
+				AgentCommandResult busy = new(AgentResultCodes.Busy, $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.");
+				AgentCommandResult failed = new(AgentResultCodes.InternalError, $"Dnevnik operacija nije dostupan; {Lower(session.Kind)} nije počela.");
+				bool saved = await session.AbortStartAsync((busy.ResultCode, busy.Message!), (failed.ResultCode, failed.Message!)).ConfigureAwait(false);
+				return saved ? busy : failed;
 			}
 			var result = session.GetResult();
 			var notes = new List<string>();

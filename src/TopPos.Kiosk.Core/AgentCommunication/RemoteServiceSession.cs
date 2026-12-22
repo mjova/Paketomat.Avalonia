@@ -106,8 +106,10 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly DateTimeOffset _startedAt;
 		private string _phase = RemoteServicePhases.AwaitingTechnician;
 		private string? _endMode;
-		// Ishod završnog zapisa kad nije Completed (početak koji workflow nije prihvatio, AbortStartAsync).
+		// Ishod završnog zapisa kad nije Completed (početak koji workflow nije prihvatio, AbortStartAsync) i ishod kad taj
+		// zapis nije upisan na disk.
 		private (string ResultCode, string Message)? _endOutcome;
+		private (string ResultCode, string Message)? _endOutcomeIfNotSaved;
 		private bool _endSaved;
 		private DateTimeOffset? _authenticatedAt;
 		private DateTimeOffset? _endedAt;
@@ -468,12 +470,13 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary>
 		/// Početak koji workflow nije prihvatio: sesija se završava kao <see cref="RemoteServiceEndModes.PortalCancelled"/>, a
-		/// jedini završni zapis nosi <paramref name="resultCode"/> (ponovljen početak i GetCommandResult dobijaju isto odbijanje,
-		/// nikad prolazno Completed). Kraj se objavljuje posle upisa. Vraća da li je završni zapis upisan na disk.
+		/// jedini završni zapis nosi <paramref name="outcome"/> (ponovljen početak i GetCommandResult dobijaju isto odbijanje,
+		/// nikad prolazno Completed). Ako zapis nije upisan na disk, memorija dnevnika dobija <paramref name="ifNotSaved"/>, i to
+		/// pre objave kraja (status ne objavi kraj dok je u dnevniku ishod koji će se još menjati). Vraća da li je zapis upisan.
 		/// </summary>
-		public async Task<bool> AbortStartAsync(string resultCode, string message)
+		public async Task<bool> AbortStartAsync((string ResultCode, string Message) outcome, (string ResultCode, string Message) ifNotSaved)
 		{
-			await EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: (resultCode, message)).ConfigureAwait(false);
+			await EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: outcome, outcomeIfNotSaved: ifNotSaved).ConfigureAwait(false);
 			lock (_lock) {
 				return _endSaved;
 			}
@@ -523,7 +526,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// dobijaju isti rezultat, posle upisa kraja.
 		/// </summary>
 		private async Task<(string ResultCode, RemoteServiceResult? Result)> EndAsync(string requestedMode, int? expectedOpeningVersion = null,
-																						(string ResultCode, string Message)? outcome = null)
+																						(string ResultCode, string Message)? outcome = null,
+																						(string ResultCode, string Message)? outcomeIfNotSaved = null)
 		{
 			TaskCompletionSource<RemoteServiceResult> ended;
 			string mode = requestedMode;
@@ -548,6 +552,7 @@ namespace TopPos.Kiosk.AgentCommunication
 					readDoors = _phase == RemoteServicePhases.Active;
 					_endMode = mode;
 					_endOutcome = outcome;
+					_endOutcomeIfNotSaved = outcomeIfNotSaved;
 					_ended = new TaskCompletionSource<RemoteServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
 					ended = _ended;
 					_deadlineTimer?.Dispose();
@@ -586,8 +591,17 @@ namespace TopPos.Kiosk.AgentCommunication
 				result = Page(BuildFullResult(), afterSequence: null);
 			}
 			bool saved = await SaveSessionAsync().ConfigureAwait(false);
+			bool replace;
 			lock (_lock) {
 				_endSaved = saved;
+				replace = !saved && _endOutcomeIfNotSaved != null;
+				if (replace) {
+					_endOutcome = _endOutcomeIfNotSaved;
+				}
+			}
+			if (replace) {
+				// Memorija dnevnika dobija konačan ishod pre objave kraja (SaveAsync menja memoriju i kad upis na disk ne uspe).
+				await SaveSessionAsync().ConfigureAwait(false);
 			}
 			if (!saved) {
 				_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj sesije nije upisan u dnevnik; posle restarta bi bio zaključen kao {RemoteServiceEndModes.ProcessRestart}.");

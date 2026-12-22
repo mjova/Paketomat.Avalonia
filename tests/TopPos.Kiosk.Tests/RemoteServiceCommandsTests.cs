@@ -473,6 +473,29 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(AgentResultCodes.Busy, stored.ResultCode);
 		}
 
+		/// <summary>
+		/// Isti zahtev ponovljen dok odbijen početak još traje dobija ishod originala (Busy), ne „već je počela" (Codex 22.12.2026).
+		/// </summary>
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public async Task Repeated_begin_while_refused_start_is_pending_gets_Busy(bool courier)
+		{
+			var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var k = await StartKiosk(wrapHost: host => new GatedHost(new RefusingHost(host), held, gate.Task));
+			var begin = courier ? k.Courier() : k.Begin();
+
+			var original = k.Dispatcher.Dispatch(begin, __peer)!;
+			await held.Task.WaitAsync(__wait);
+			var repeated = k.Dispatcher.Dispatch(begin, __peer)!;
+			gate.SetResult();
+
+			Assert.Equal(AgentResultCodes.Busy, (await original.Pending!.WaitAsync(__wait)).ResultCode);
+			Assert.Equal(AgentResultCodes.Busy, repeated.Pending is { } pending ? (await pending.WaitAsync(__wait)).ResultCode : repeated.ResultCode);
+			Assert.Equal(AgentResultCodes.Busy, (await k.Send(begin)).ResultCode);
+		}
+
 		/// <summary>Odbijen početak čiji kraj nije upisan na disk: InternalError kao kad dnevnik nije dostupan na početku.</summary>
 		[Theory]
 		[InlineData(true)]
@@ -481,8 +504,17 @@ namespace TopPos.Kiosk.Tests
 		{
 			var k = await StartKiosk(wrapHost: host => new RefusingHost(host, beforeRefusal: () => Directory.Delete(JournalFolder, recursive: true)));
 			var begin = courier ? k.Courier() : k.Begin();
+			// Ishod u trenutku kad status objavi kraj (operacija sklonjena iz statusa) već je konačan InternalError, ne Busy.
+			var atEnd = new ConcurrentQueue<string>();
+			using var subscription = k.Status.Subscribe(snapshot => {
+				if (snapshot.ActiveOperationId == null && k.Journal.TryGet(begin.RequestId, out var record)) {
+					atEnd.Enqueue(record.ResultCode);
+				}
+			});
 
 			Assert.Equal(AgentResultCodes.InternalError, (await k.Send(begin)).ResultCode);
+			Assert.NotEmpty(atEnd);
+			Assert.All(atEnd, code => Assert.Equal(AgentResultCodes.InternalError, code));
 			Assert.Equal(AgentResultCodes.InternalError, (await k.Send(begin)).ResultCode);
 			Assert.Equal(AgentResultCodes.InternalError, (await k.Send(k.Result(begin.RequestId))).ResultCode);
 			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
@@ -577,8 +609,9 @@ namespace TopPos.Kiosk.Tests
 
 			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [5, 5]))).ResultCode);
 			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [5, 6]))).ResultCode);
-			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [5], all: true))).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, all: true))).ResultCode);
 			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.Open(courier.RequestId, [5]))).ResultCode);
+			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.Open(k.Begin().RequestId, all: true))).ResultCode);
 
 			var service = k.Begin();
 			await k.Send(service);
