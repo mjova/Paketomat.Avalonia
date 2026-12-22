@@ -979,7 +979,8 @@ namespace TopPos.Kiosk.ViewModels
 
 		public IRemoteServiceHost CreateRemoteServiceHost()
 			=> new WorkflowRemoteServiceHost(_workflowMachine, _coordinator, _doorWatcher.GetUnavailableModules, PauseDoorWatcherAsync, _logger,
-											 _remoteServiceActivator.GoToRemoteServicePage);
+											 _remoteServiceActivator.GoToRemoteServicePage, _doorWatcher.GetDoorStatesSnapshot,
+											 _doorWatcher.InvalidateDoorStatus);
 
 		/// <summary>
 		/// Veza preuzimanja na zahtev Agenta sa workflow-om i serverom. Registruje OnEntry za

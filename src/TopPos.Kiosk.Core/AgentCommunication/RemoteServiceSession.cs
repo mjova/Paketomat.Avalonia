@@ -42,6 +42,15 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary>Koliko često sesija sama proverava rokove (prijava, neaktivnost); <c>null</c> = samo kroz <see cref="RemoteServiceSession.CheckDeadlinesAsync"/>.</summary>
 		public TimeSpan? DeadlineCheckInterval { get; init; }
+
+		/// <summary>Stanje vrata iz poslednjeg kruga DoorWatcher-a (početak <see cref="RemoteServiceResult.DoorStates"/>); <c>null</c> = nema očitavanja.</summary>
+		public DoorStatesSnapshot? DoorStatesBaseline { get; init; }
+
+		/// <summary>
+		/// Najmanji razmak dva čitanja istog modula pri praćenju vrata (<see cref="RemoteServiceSession.StartDoorScan"/>);
+		/// <c>null</c> = vrata se ne prate, stanje dolazi samo sa početka, iz otvaranja i sa kraja.
+		/// </summary>
+		public TimeSpan? DoorScanInterval { get; init; }
 	}
 
 	/// <summary>Ishod unosa koda prisustva.</summary>
@@ -84,6 +93,11 @@ namespace TopPos.Kiosk.AgentCommunication
 	/// sesija, sa zapisom <see cref="AgentCommands.BeginCourierAssist"/> u dnevniku i užim otvaranjem: samo iz portala, tačno
 	/// jedna vrata (<see cref="StartOpenDoorsAsync"/>).
 	///
+	/// Stanje vrata (<see cref="RemoteServiceResult.DoorStates"/>, doc/notes/Info/Ugovor pipe komandi/DoorStates.md): upis samo
+	/// pri promeni, u istom nizu rednih brojeva. Sesija prati vrata čije stanje zna: početno stanje iz DoorWatcher-a (upisuju se
+	/// samo vrata koja nisu zatvorena) i vrata otvarana u sesiji. Vrata koja nisu zatvorena se čitaju (<see cref="StartDoorScan"/>,
+	/// modul po modul, najviše jedno čitanje u toku) dok čitanje ne pokaže zatvoreno; otvaranje ima prednost.
+	///
 	/// Nema WPF zavisnosti; vreme, kontroler i čekanje razmaka se ubrizgavaju. Bezbedno za pozive iz više niti.
 	/// </summary>
 	public sealed class RemoteServiceSession : IDisposable
@@ -98,6 +112,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly Func<Task>? _pauseDoorWatcher;
 		private readonly Func<TimeSpan, Task> _delay;
 		private readonly Action<RemoteServiceSession>? _onEnded;
+		private readonly Action<int>? _invalidateDoorWatcher;
 
 		private readonly Lock _lock = new();
 		// Zapis sesije se pravi i predaje dnevniku pod istim gate-om, pa dnevnik uvek dobije najnovije stanje poslednje.
@@ -133,6 +148,25 @@ namespace TopPos.Kiosk.AgentCommunication
 		private long _lastCommandFinished;  // TimeProvider timestamp; 0 = sesija još nije poslala komandu
 		private ITimer? _deadlineTimer;
 
+		// Modul koji ne odgovara čita se ređe dok traje praćenje vrata.
+		private static readonly TimeSpan __failedModuleScanInterval = TimeSpan.FromSeconds(30);
+		// Jedna komanda kontroleru u isto vreme: otvaranje (po vratima), čitanje u praćenju i čitanje na kraju. Upis koji nastaje
+		// iz komande ide pod istim gate-om, pa namera otvaranja (redni broj bez ishoda) nikad ne postaje vidljiva preko tuđeg upisa.
+		private readonly SemaphoreSlim _controllerGate = new(1, 1);
+		private readonly DateTimeOffset? _doorStatesBaselineAt;
+		private readonly List<DoorStateChange> _doorStates = [];
+		// Poslednje poznato stanje vrata (početno ili upisano); vrata kojih ovde nema se ne upisuju.
+		private readonly Dictionary<int, string> _doorState = [];
+		// Vrata koja praćenje čita: otvarana u sesiji i ona koja na početku nisu bila zatvorena, dok čitanje ne pokaže zatvoreno.
+		// Druga vrata istog modula dobijaju upis pri promeni, ali ne produžavaju čitanje.
+		private readonly HashSet<int> _scanDoors = [];
+		// Moduli koji pri poslednjoj komandi nisu odgovorili: greška modula se u praćenju upisuje samo pri prelasku u kvar.
+		private readonly HashSet<int> _modulesDown = [];
+		private readonly Dictionary<int, long> _moduleScannedAt = [];  // TimeProvider timestamp poslednjeg čitanja u praćenju
+		private TaskCompletionSource _scanWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		private bool _scanStarted;
+		private bool _disposed;
+
 		private sealed class OpenDoorsRun(string? requestId, string source, IReadOnlyList<int> doors)
 		{
 			public string? RequestId { get; } = requestId;
@@ -147,6 +181,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <param name="pauseDoorWatcher">Pre svake komande: čeka da se završi provera DoorWatcher-a koja je bila u toku.</param>
 		/// <param name="delay">Čekanje razmaka magistrale; podrazumevano <see cref="Task.Delay(TimeSpan, TimeProvider)"/>.</param>
 		/// <param name="onEnded">Posle kraja sesije (upisan kraj, status bez operacije): vraćanje workflow-a na Start.</param>
+		/// <param name="invalidateDoorWatcher">Posle poslate komande otvaranja: stanje vrata u DoorWatcher-u je nepoznato (snimak za
+		/// sledeću sesiju ne sme ostati „zatvoreno").</param>
 		public RemoteServiceSession(RemoteServiceSessionOptions options,
 									ILockControllerClient controller,
 									AgentOperationJournal journal,
@@ -155,7 +191,8 @@ namespace TopPos.Kiosk.AgentCommunication
 									TimeProvider? timeProvider = null,
 									Func<Task>? pauseDoorWatcher = null,
 									Func<TimeSpan, Task>? delay = null,
-									Action<RemoteServiceSession>? onEnded = null)
+									Action<RemoteServiceSession>? onEnded = null,
+									Action<int>? invalidateDoorWatcher = null)
 		{
 			_options = options;
 			_controller = controller;
@@ -166,7 +203,16 @@ namespace TopPos.Kiosk.AgentCommunication
 			_pauseDoorWatcher = pauseDoorWatcher;
 			_delay = delay ?? (d => Task.Delay(d, _timeProvider));
 			_onEnded = onEnded;
+			_invalidateDoorWatcher = invalidateDoorWatcher;
 			_startedAt = _timeProvider.GetUtcNow();
+			_modulesDown.UnionWith(options.UnavailableModulesAtStart);
+			if (options.DoorStatesBaseline is { } baseline) {
+				// Početno stanje bez čitanja: zatvorena vrata se samo pamte, ostala dobijaju upis sa vremenom tog kruga.
+				_doorStatesBaselineAt = baseline.ReadAtUtc;
+				foreach (var (door, isOpen) in baseline.IsOpenByDoor.Where(d => d.Key >= 1 && d.Key <= options.LockerBoxCount).OrderBy(d => d.Key)) {
+					RecordDoorState(door, StateOf(isOpen), baseline.ReadAtUtc, track: true, initial: true);
+				}
+			}
 		}
 
 		public string SessionId => _options.SessionId;
@@ -282,12 +328,23 @@ namespace TopPos.Kiosk.AgentCommunication
 		public async Task<bool> StartAsync()
 		{
 			_status?.SetOperation(SessionId, Kind);
+			int initialSequence;
+			lock (_lock) {
+				initialSequence = _lastVisibleSequence;    // upisi početnog stanja vrata
+			}
+			_status?.SetOperationSequence(SessionId, initialSequence);
 			bool saved = await SaveSessionAsync().ConfigureAwait(false);
+			string baseline;
+			lock (_lock) {
+				baseline = _doorStatesBaselineAt is { } at
+					? $"početno stanje vrata od {at:HH:mm:ss}, nisu zatvorena [{string.Join(", ", _doorStates.Select(d => $"{d.DoorNumber} {d.State}"))}]"
+					: "početno stanje vrata nepoznato";
+			}
 			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: početak ({Kind}), čeka se prijava " +
 									$"(kod {_options.PresenceCode}, rok {RemoteServiceLimits.AuthTimeoutSeconds} s); " +
 									$"rok neaktivnosti {_options.IdleTimeout.TotalSeconds:0} s, vrata {LockerBoxCount}, " +
 									$"izbačena iz rasporeda [{string.Join(", ", _options.IgnoredDoors)}], " +
-									$"nedostupni moduli [{string.Join(", ", _options.UnavailableModulesAtStart)}]" +
+									$"nedostupni moduli [{string.Join(", ", _options.UnavailableModulesAtStart)}], {baseline}" +
 									(saved ? "." : "; zapis sesije NIJE upisan u dnevnik."));
 			if (saved && _options.DeadlineCheckInterval is { } interval) {
 				lock (_lock) {
@@ -295,6 +352,25 @@ namespace TopPos.Kiosk.AgentCommunication
 				}
 			}
 			return saved;
+		}
+
+		/// <summary>
+		/// Praćenje vrata (<see cref="RemoteServiceSessionOptions.DoorScanInterval"/>), posle ulaska sesije u workflow: vrata
+		/// koja sesija prati, a nisu zatvorena, čitaju se modul po modul dok čitanje ne pokaže zatvoreno. Bez podešenog razmaka
+		/// ne radi ništa; ponovljen poziv ne smeta.
+		/// </summary>
+		public void StartDoorScan()
+		{
+			if (_options.DoorScanInterval is not { } interval) {
+				return;
+			}
+			lock (_lock) {
+				if (_scanStarted || _ended != null || _disposed) {
+					return;
+				}
+				_scanStarted = true;
+			}
+			_ = Task.Run(() => ScanDoorsAsync(interval));
 		}
 
 		/// <summary>Kod sa numeričke tastature ili skenera (QR nosi isti broj). Unos se loguje u celini.</summary>
@@ -446,11 +522,14 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 		}
 
-		/// <summary>Rezultat sesije za Agenta: upisi posle <paramref name="afterSequence"/>, najviše <see cref="RemoteServiceLimits.MaxEntriesPerResult"/>.</summary>
-		public RemoteServiceResult GetResult(int? afterSequence = null)
+		/// <summary>
+		/// Rezultat sesije za Agenta: upisi posle <paramref name="afterSequence"/>, najviše <see cref="RemoteServiceLimits.MaxEntriesPerResult"/>;
+		/// stanje vrata samo uz <paramref name="includeDoorStates"/>.
+		/// </summary>
+		public RemoteServiceResult GetResult(int? afterSequence = null, bool includeDoorStates = false)
 		{
 			lock (_lock) {
-				return Page(BuildFullResult(), afterSequence);
+				return Page(BuildFullResult(), afterSequence, includeDoorStates);
 			}
 		}
 
@@ -508,8 +587,175 @@ namespace TopPos.Kiosk.AgentCommunication
 			lock (_lock) {
 				_deadlineTimer?.Dispose();
 				_deadlineTimer = null;
+				_disposed = true;
+				WakeScanner();
 			}
 		}
+
+		// Pod _lock-om: praćenje vrata ponovo računa šta čita (kraj otvaranja, kraj sesije).
+		private void WakeScanner()
+		{
+			var wake = _scanWake;
+			_scanWake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			wake.TrySetResult();
+		}
+
+		private async Task ScanDoorsAsync(TimeSpan interval)
+		{
+			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: praćenje vrata (razmak čitanja modula {interval.TotalSeconds:0.#} s).");
+			try {
+				while (true) {
+					Task wake;
+					int? module;
+					TimeSpan wait;
+					lock (_lock) {
+						if (_ended != null || _disposed) {
+							return;
+						}
+						wake = _scanWake.Task;
+						// Otvaranje ima prednost: između njegovih vrata se ne čita.
+						(module, wait) = _currentRun != null ? ((int?)null, TimeSpan.Zero) : NextScanModule(interval);
+					}
+					if (module == null) {
+						await wake.ConfigureAwait(false);
+						continue;
+					}
+					if (wait > TimeSpan.Zero) {
+						await Task.WhenAny(wake, Task.Delay(wait, _timeProvider)).ConfigureAwait(false);
+						continue;
+					}
+					await ScanModuleAsync(module.Value).ConfigureAwait(false);
+				}
+			}
+			catch (Exception ex) {
+				_logger?.LogError(ex, $"{nameof(RemoteServiceSession)} {SessionId}: praćenje vrata je prekinuto greškom");
+			}
+		}
+
+		// Pod _lock-om: modul sa vratima koja nisu zatvorena, koji je najduže čekao; Wait > 0 = ni jedan još nije na redu.
+		private (int? Module, TimeSpan Wait) NextScanModule(TimeSpan interval)
+		{
+			int? best = null;
+			var bestWait = TimeSpan.MaxValue;
+			long bestScannedAt = long.MaxValue;
+			foreach (var module in _scanDoors.Select(ModuleOf).Distinct()) {
+				long scannedAt = _moduleScannedAt.GetValueOrDefault(module);
+				var wait = TimeSpan.Zero;
+				if (scannedAt != 0) {
+					wait = (_modulesDown.Contains(module) ? __failedModuleScanInterval : interval) - _timeProvider.GetElapsedTime(scannedAt);
+					if (wait < TimeSpan.Zero) {
+						wait = TimeSpan.Zero;
+					}
+				}
+				if (wait < bestWait || (wait == bestWait && scannedAt < bestScannedAt)) {
+					(best, bestWait, bestScannedAt) = (module, wait, scannedAt);
+				}
+			}
+			return best == null ? (null, TimeSpan.Zero) : (best, bestWait);
+		}
+
+		// Jedno čitanje modula u praćenju; upis (ako ga ima) ide u dnevnik pod gate-om, pa kraj sesije čeka i njega.
+		private async Task ScanModuleAsync(int module)
+		{
+			await _controllerGate.WaitAsync().ConfigureAwait(false);
+			try {
+				lock (_lock) {
+					if (_ended != null || _disposed || _currentRun != null) {
+						return;
+					}
+				}
+				await WaitForControllerAsync().ConfigureAwait(false);
+				lock (_lock) {
+					// Otvaranje ili kraj su mogli stići tokom razmaka magistrale: tada se ne čita.
+					if (_ended != null || _disposed || _currentRun != null) {
+						return;
+					}
+				}
+				DoorStatusCode[]? statuses;
+				try {
+					statuses = await _controller.CheckDoorMultiple(module, _options.ReceiveTimeout, CancellationToken.None).ConfigureAwait(false);
+				}
+				catch (Exception ex) {
+					_logger?.LogError(ex, $"{nameof(RemoteServiceSession)} {SessionId}: čitanje modula {module} u praćenju vrata nije uspelo");
+					statuses = null;
+				}
+				finally {
+					MarkCommandFinished();
+				}
+				bool changed;
+				lock (_lock) {
+					_moduleScannedAt[module] = Math.Max(1, _timeProvider.GetTimestamp());
+					changed = RecordModuleReading(module, statuses, _timeProvider.GetUtcNow());
+					if (statuses != null) {
+						_modulesDown.Remove(module);
+					}
+					else if (_modulesDown.Add(module)) {
+						_logger?.LogWarning($"{nameof(RemoteServiceSession)} {SessionId}: modul {module} ne odgovara u praćenju vrata.");
+						AddModuleError(module);
+						changed = true;
+					}
+				}
+				if (changed) {
+					await SaveAndPublishAsync().ConfigureAwait(false);
+				}
+			}
+			finally {
+				_controllerGate.Release();
+			}
+		}
+
+		// Pod _lock-om: čitanje modula (statuses null = modul nije odgovorio → nepoznato). Upis samo za vrata koja sesija prati.
+		private bool RecordModuleReading(int module, DoorStatusCode[]? statuses, DateTimeOffset readAt)
+		{
+			var (first, last) = DoorWatcher.GetModuleDoorRange(module, LockerBoxCount, _controller.NumberOfDoorsPerController);
+			bool changed = false;
+			for (int door = first; door <= last; door++) {
+				bool? isOpen = statuses != null && door - first < statuses.Length ? statuses[door - first].IsOpen : null;
+				changed |= RecordDoorState(door, StateOf(isOpen), readAt, track: false);
+			}
+			return changed;
+		}
+
+		/// <summary>
+		/// Pod _lock-om: upis stanja vrata ako se razlikuje od poslednjeg poznatog. Vrata bez poznatog stanja dobijaju upis samo
+		/// sa <paramref name="track"/> (otvaranje u sesiji, početno stanje); <paramref name="initial"/>: zatvorena se samo pamte.
+		/// Praćenje: <paramref name="track"/> vrata koja nisu zatvorena ulaze u čitanje, a zatvorena izlaze iz njega.
+		/// </summary>
+		private bool RecordDoorState(int door, string state, DateTimeOffset readAt, bool track, bool initial = false)
+		{
+			if (state == DoorStateValues.Closed) {
+				_scanDoors.Remove(door);
+			}
+			else if (track) {
+				_scanDoors.Add(door);
+			}
+			// Spisak za potvrdu kraja na ekranu (DoorsPossiblyOpen) prati i očitano stanje: zatvorena vrata izlaze, a otvorena
+			// ulaze (nova vrata na spisku menjaju verziju, pa ranije prikazan spisak više ne potvrđuje kraj).
+			if (state == DoorStateValues.Closed) {
+				_possiblyOpen.Remove(door);
+			}
+			else if (state == DoorStateValues.Open && _possiblyOpen.Add(door) && !initial) {
+				_openingVersion++;
+			}
+			bool known = _doorState.TryGetValue(door, out var previous);
+			if ((known && previous == state) || (!known && !track)) {
+				return false;
+			}
+			_doorState[door] = state;
+			if (initial && state == DoorStateValues.Closed) {
+				return false;
+			}
+			_sequence++;
+			_lastVisibleSequence = _sequence;
+			_doorStates.Add(new DoorStateChange { Sequence = _sequence, DoorNumber = door, State = state, ReadAtUtc = readAt });
+			if (!initial) {
+				_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: vrata {door}: {(known ? previous : "?")} → {state}.");
+			}
+			return true;
+		}
+
+		private static string StateOf(bool? isOpen)
+			=> isOpen switch { true => DoorStateValues.Open, false => DoorStateValues.Closed, null => DoorStateValues.Unknown };
 
 		private async Task CheckDeadlinesSafeAsync()
 		{
@@ -557,6 +803,7 @@ namespace TopPos.Kiosk.AgentCommunication
 					ended = _ended;
 					_deadlineTimer?.Dispose();
 					_deadlineTimer = null;
+					WakeScanner();
 				}
 			}
 			if (runEnd) {
@@ -572,20 +819,40 @@ namespace TopPos.Kiosk.AgentCommunication
 		{
 			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: kraj ({mode})" + (readDoors ? ", čitanje stanja vrata." : "."));
 			List<int> doorsNotClosed = [];
+			var endReadings = new List<(int Module, DoorStatusCode[]? Statuses, DateTimeOffset ReadAt)>();
+			// Čeka čitanje iz praćenja vrata koje je bilo u toku (njegov upis ide pre kraja); posle toga praćenje ne čita.
+			await _controllerGate.WaitAsync().ConfigureAwait(false);
 			try {
 				if (readDoors) {
-					doorsNotClosed = await ReadDoorsNotClosedAsync().ConfigureAwait(false);
+					doorsNotClosed = await ReadDoorsNotClosedAsync(endReadings).ConfigureAwait(false);
+				}
+				else {
+					// Pre prijave ništa nije otvarano, pa se ne čita; vrata za koja je poznato da nisu zatvorena (početno stanje,
+					// praćenje) ipak ulaze u spisak.
+					lock (_lock) {
+						doorsNotClosed = _doorState.Where(d => d.Value != DoorStateValues.Closed).Select(d => d.Key).Order().ToList();
+					}
 				}
 			}
 			catch (Exception ex) {
 				// ReadDoorsNotClosedAsync hvata greške po modulu; ovo je samo zaštita da sesija ipak završi.
 				_logger?.LogError(ex, $"{nameof(RemoteServiceSession)} {SessionId}: čitanje stanja vrata na kraju nije uspelo");
 			}
+			finally {
+				_controllerGate.Release();
+			}
 			RemoteServiceResult result;
 			lock (_lock) {
 				_phase = RemoteServicePhases.Ended;
 				_endedAt = _timeProvider.GetUtcNow();
 				_doorsNotClosed = doorsNotClosed;
+				// Greške modula i stanje iz završnog čitanja postaju vidljivi tek sa krajem (isti upis u dnevnik), ne modul po modul.
+				foreach (var (module, statuses, readAt) in endReadings) {
+					if (statuses == null) {
+						AddModuleError(module, readAt);
+					}
+					RecordModuleReading(module, statuses, readAt);
+				}
 				_sequence++;
 				_lastVisibleSequence = _sequence;
 				result = Page(BuildFullResult(), afterSequence: null);
@@ -628,7 +895,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		}
 
 		// Jedno čitanje po modulu, bez ponavljanja; modul bez odgovora → sva njegova vrata ulaze u spisak i greška modula.
-		private async Task<List<int>> ReadDoorsNotClosedAsync()
+		// readings: odgovori po modulu (null = modul nije odgovorio), za stanje vrata u kraju sesije.
+		private async Task<List<int>> ReadDoorsNotClosedAsync(List<(int Module, DoorStatusCode[]? Statuses, DateTimeOffset ReadAt)> readings)
 		{
 			var notClosed = new List<int>();
 			int perModule = _controller.NumberOfDoorsPerController;
@@ -647,12 +915,10 @@ namespace TopPos.Kiosk.AgentCommunication
 				finally {
 					MarkCommandFinished();
 				}
+				readings.Add((module, statuses, _timeProvider.GetUtcNow()));
 				if (statuses == null) {
 					_logger?.LogWarning($"{nameof(RemoteServiceSession)} {SessionId}: modul {module} nije odgovorio na čitanje na kraju.");
 					notClosed.AddRange(Enumerable.Range(first, last - first + 1));
-					lock (_lock) {
-						AddModuleError(module);
-					}
 					continue;
 				}
 				for (int door = first; door <= last && door - first < statuses.Length; door++) {
@@ -679,55 +945,13 @@ namespace TopPos.Kiosk.AgentCommunication
 						continue;
 					}
 
-					await WaitForControllerAsync().ConfigureAwait(false);
-					DoorOpening opening;
-					lock (_lock) {
-						opening = NewOpening(run, door);
-						opening.Outcome = DoorOpenOutcomes.OutcomeUnknown;
-						_openings.Add(opening);    // namera: van LastSequence dok ishod ne stigne
-						_doorInProgress = door;
-					}
-					Changed?.Invoke();
-					if (!await SaveSessionAsync().ConfigureAwait(false)) {
-						_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: namera za vrata {door} nije upisana u dnevnik; vrata se ne otvaraju.");
-						lock (_lock) {
-							_openings.Remove(opening);
-							_doorInProgress = null;
-							CompleteOpening(run, opening, DoorOpenOutcomes.NotStarted);
-						}
-						await SaveAndPublishAsync().ConfigureAwait(false);
-						continue;
-					}
-
-					DoorOpenAttempt attempt;
+					await _controllerGate.WaitAsync().ConfigureAwait(false);
 					try {
-						attempt = await _controller.OpenDoorOnce(door, _options.ReceiveTimeout, CancellationToken.None).ConfigureAwait(false);
-					}
-					catch (Exception ex) {
-						// Ne zna se da li je komanda otišla.
-						_logger?.LogError(ex, $"{nameof(RemoteServiceSession)} {SessionId}: otvaranje vrata {door} nije uspelo");
-						attempt = new DoorOpenAttempt(true, null);
+						await OpenDoorAsync(run, door, module, failedModules).ConfigureAwait(false);
 					}
 					finally {
-						MarkCommandFinished();
+						_controllerGate.Release();
 					}
-
-					var outcome = !attempt.Sent ? DoorOpenOutcomes.ModuleUnavailable
-								: attempt.Status is not { } status ? DoorOpenOutcomes.OutcomeUnknown
-								: status.IsOpen ? DoorOpenOutcomes.OpenConfirmed
-								: DoorOpenOutcomes.OpenNotConfirmed;
-					bool moduleFailed = attempt.Status == null;
-					lock (_lock) {
-						_openings.Remove(opening);
-						_doorInProgress = null;
-						CompleteOpening(run, opening, outcome);
-						if (moduleFailed) {
-							failedModules.Add(module);
-							AddModuleError(module);
-						}
-					}
-					_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: vrata {door} ({run.Source}) → {outcome}" +
-											(moduleFailed ? $"; modul {module} ne odgovara, ostala njegova vrata u ovom otvaranju se preskaču." : "."));
 					await SaveAndPublishAsync().ConfigureAwait(false);
 				}
 			}
@@ -747,8 +971,81 @@ namespace TopPos.Kiosk.AgentCommunication
 				if (run.RequestId != null && !await SaveRunAsync(run).ConfigureAwait(false)) {
 					_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj otvaranja {run.RequestId} nije upisan u dnevnik.");
 				}
+				lock (_lock) {
+					WakeScanner();
+				}
 				Changed?.Invoke();
 			}
+		}
+
+		// Jedna vrata otvaranja, pod gate-om kontrolera: namera u dnevnik, jedno slanje, ishod i stanje vrata iz odgovora.
+		private async Task OpenDoorAsync(OpenDoorsRun run, int door, int module, HashSet<int> failedModules)
+		{
+			await WaitForControllerAsync().ConfigureAwait(false);
+			DoorOpening opening;
+			lock (_lock) {
+				opening = NewOpening(run, door);
+				opening.Outcome = DoorOpenOutcomes.OutcomeUnknown;
+				_openings.Add(opening);    // namera: van LastSequence dok ishod ne stigne
+				_doorInProgress = door;
+			}
+			Changed?.Invoke();
+			if (!await SaveSessionAsync().ConfigureAwait(false)) {
+				_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: namera za vrata {door} nije upisana u dnevnik; vrata se ne otvaraju.");
+				lock (_lock) {
+					_openings.Remove(opening);
+					_doorInProgress = null;
+					CompleteOpening(run, opening, DoorOpenOutcomes.NotStarted);
+				}
+				return;
+			}
+
+			DoorOpenAttempt attempt;
+			try {
+				attempt = await _controller.OpenDoorOnce(door, _options.ReceiveTimeout, CancellationToken.None).ConfigureAwait(false);
+			}
+			catch (Exception ex) {
+				// Ne zna se da li je komanda otišla.
+				_logger?.LogError(ex, $"{nameof(RemoteServiceSession)} {SessionId}: otvaranje vrata {door} nije uspelo");
+				attempt = new DoorOpenAttempt(true, null);
+			}
+			finally {
+				MarkCommandFinished();
+			}
+			if (attempt.Sent) {
+				try {
+					_invalidateDoorWatcher?.Invoke(door);
+				}
+				catch (Exception ex) {
+					_logger?.LogError(ex, $"{nameof(RemoteServiceSession)} {SessionId}: poništavanje stanja vrata {door} u DoorWatcher-u nije uspelo");
+				}
+			}
+
+			var outcome = !attempt.Sent ? DoorOpenOutcomes.ModuleUnavailable
+						: attempt.Status is not { } status ? DoorOpenOutcomes.OutcomeUnknown
+						: status.IsOpen ? DoorOpenOutcomes.OpenConfirmed
+						: DoorOpenOutcomes.OpenNotConfirmed;
+			bool moduleFailed = attempt.Status == null;
+			lock (_lock) {
+				_openings.Remove(opening);
+				_doorInProgress = null;
+				CompleteOpening(run, opening, outcome);
+				if (moduleFailed) {
+					failedModules.Add(module);
+					AddModuleError(module);
+					_modulesDown.Add(module);
+				}
+				else {
+					_modulesDown.Remove(module);
+				}
+				// Stanje iz odgovora na otvaranje (bez dodatnog čitanja); vrata koja nisu zatvorena ulaze u praćenje. Komanda koja
+				// nije poslata ne menja stanje.
+				if (attempt.Sent) {
+					RecordDoorState(door, StateOf(attempt.Status?.IsOpen), _timeProvider.GetUtcNow(), track: true);
+				}
+			}
+			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: vrata {door} ({run.Source}) → {outcome}" +
+									(moduleFailed ? $"; modul {module} ne odgovara, ostala njegova vrata u ovom otvaranju se preskaču." : "."));
 		}
 
 		// Pod _lock-om. Redni broj se dodeljuje u trenutku slanja (namera), pa redosled upisa prati redosled komandi.
@@ -781,11 +1078,11 @@ namespace TopPos.Kiosk.AgentCommunication
 		}
 
 		// Pod _lock-om.
-		private void AddModuleError(int module)
+		private void AddModuleError(int module, DateTimeOffset? at = null)
 		{
 			_sequence++;
 			_lastVisibleSequence = _sequence;
-			_moduleErrors.Add(new ModuleError { Sequence = _sequence, ModuleNumber = module, AtUtc = _timeProvider.GetUtcNow() });
+			_moduleErrors.Add(new ModuleError { Sequence = _sequence, ModuleNumber = module, AtUtc = at ?? _timeProvider.GetUtcNow() });
 			_failedModules.Add(module);
 		}
 
@@ -878,6 +1175,8 @@ namespace TopPos.Kiosk.AgentCommunication
 			DoorsNotClosed = _doorsNotClosed == null ? null : [.. _doorsNotClosed],
 			Openings = _openings.Where(o => includePending || o.Sequence <= _lastVisibleSequence).OrderBy(o => o.Sequence).Select(Copy).ToList(),
 			ModuleErrors = _moduleErrors.Select(e => new ModuleError { Sequence = e.Sequence, ModuleNumber = e.ModuleNumber, AtUtc = e.AtUtc }).ToList(),
+			DoorStates = _doorStates.Select(d => new DoorStateChange { Sequence = d.Sequence, DoorNumber = d.DoorNumber, State = d.State, ReadAtUtc = d.ReadAtUtc }).ToList(),
+			DoorStatesBaselineAtUtc = _doorStatesBaselineAt,
 			LastSequence = _lastVisibleSequence,
 		};
 
@@ -908,15 +1207,18 @@ namespace TopPos.Kiosk.AgentCommunication
 		}
 
 		/// <summary>
-		/// Deo punog rezultata za jedan odgovor: upisi (otvaranja i greške modula, zajedno po rednom broju) posle
-		/// <paramref name="afterSequence"/>, najviše <see cref="RemoteServiceLimits.MaxEntriesPerResult"/>; zbirna polja cela.
-		/// Upis van <see cref="RemoteServiceResult.LastSequence"/> (namera bez ishoda) se ne vraća.
+		/// Deo punog rezultata za jedan odgovor: upisi (otvaranja, greške modula i, uz <paramref name="includeDoorStates"/>,
+		/// promene stanja vrata, zajedno po rednom broju) posle <paramref name="afterSequence"/>, najviše
+		/// <see cref="RemoteServiceLimits.MaxEntriesPerResult"/>; zbirna polja cela. Bez <paramref name="includeDoorStates"/> stanje
+		/// vrata se izbacuje pre podele na strane (Agent pre DoorStates ih ne broji), a <see cref="RemoteServiceResult.LastSequence"/>
+		/// ostaje poslednji upis celog dnevnika. Upis van <see cref="RemoteServiceResult.LastSequence"/> (namera bez ishoda) se ne vraća.
 		/// </summary>
-		public static RemoteServiceResult Page(RemoteServiceResult full, int? afterSequence)
+		public static RemoteServiceResult Page(RemoteServiceResult full, int? afterSequence, bool includeDoorStates = false)
 		{
 			int after = afterSequence ?? 0;
-			var entries = full.Openings.Select(o => (o.Sequence, Opening: (DoorOpening?)o, Error: (ModuleError?)null))
-				.Concat(full.ModuleErrors.Select(e => (e.Sequence, Opening: (DoorOpening?)null, Error: (ModuleError?)e)))
+			var entries = full.Openings.Select(o => (o.Sequence, Entry: (object)o))
+				.Concat(full.ModuleErrors.Select(e => (e.Sequence, Entry: (object)e)))
+				.Concat((includeDoorStates ? full.DoorStates ?? [] : []).Select(d => (d.Sequence, Entry: (object)d)))
 				.Where(x => x.Sequence > after && x.Sequence <= full.LastSequence)
 				.OrderBy(x => x.Sequence)
 				.ToList();
@@ -933,8 +1235,10 @@ namespace TopPos.Kiosk.AgentCommunication
 				IgnoredDoors = full.IgnoredDoors,
 				UnavailableModulesAtStart = full.UnavailableModulesAtStart,
 				DoorsNotClosed = full.DoorsNotClosed,
-				Openings = page.Where(x => x.Opening != null).Select(x => x.Opening!).ToList(),
-				ModuleErrors = page.Where(x => x.Error != null).Select(x => x.Error!).ToList(),
+				Openings = page.Select(x => x.Entry).OfType<DoorOpening>().ToList(),
+				ModuleErrors = page.Select(x => x.Entry).OfType<ModuleError>().ToList(),
+				DoorStates = includeDoorStates ? page.Select(x => x.Entry).OfType<DoorStateChange>().ToList() : null,
+				DoorStatesBaselineAtUtc = includeDoorStates ? full.DoorStatesBaselineAtUtc : null,
 				LastSequence = full.LastSequence,
 				HasMore = entries.Count > page.Count,
 			};
@@ -943,8 +1247,9 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <summary>
 		/// Oporavak zapisa sesije posle pada procesa (<see cref="AgentOperationJournal.Initialize"/>): sesija se završava kao
 		/// <see cref="RemoteServiceEndModes.ProcessRestart"/>; namera bez ishoda postaje vidljiv upis
-		/// <see cref="DoorOpenOutcomes.OutcomeUnknown"/>, a vrata otvorena ili sa nepoznatim ishodom idu u
-		/// <see cref="RemoteServiceResult.DoorsNotClosed"/> (stanje se ne čita). Ništa se ne ponavlja.
+		/// <see cref="DoorOpenOutcomes.OutcomeUnknown"/>, a vrata čije poslednje poznato stanje (ishod otvaranja ili upis
+		/// <see cref="RemoteServiceResult.DoorStates"/>) nije zatvoreno idu u <see cref="RemoteServiceResult.DoorsNotClosed"/>
+		/// (stanje se ne čita). Ništa se ne ponavlja.
 		/// </summary>
 		public static AgentOperationRecord RecoverSessionRecord(AgentOperationRecord record)
 		{
@@ -955,10 +1260,33 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (string.IsNullOrEmpty(result.Kind)) {
 				result.Kind = KindOf(record.Command);
 			}
-			int last = result.Openings.Select(o => o.Sequence).Concat(result.ModuleErrors.Select(e => e.Sequence)).Append(result.LastSequence).Max();
+			result.DoorStates ??= [];
+			int last = result.Openings.Select(o => o.Sequence).Concat(result.ModuleErrors.Select(e => e.Sequence))
+				.Concat(result.DoorStates.Select(d => d.Sequence)).Append(result.LastSequence).Max();
+			// Namera bez ishoda (komanda je možda otišla): stanje tih vrata postaje nepoznato, novim upisom pre kraja.
+			var lastState = result.DoorStates.OrderBy(d => d.Sequence).GroupBy(d => d.DoorNumber).ToDictionary(g => g.Key, g => g.Last().State);
+			foreach (var pending in result.Openings.Where(o => o.Sequence > result.LastSequence).OrderBy(o => o.Sequence)) {
+				if (lastState.GetValueOrDefault(pending.DoorNumber) != DoorStateValues.Unknown) {
+					lastState[pending.DoorNumber] = DoorStateValues.Unknown;
+					result.DoorStates.Add(new DoorStateChange {
+						Sequence = ++last, DoorNumber = pending.DoorNumber, State = DoorStateValues.Unknown, ReadAtUtc = record.UpdatedUtc,
+					});
+				}
+			}
+			// Poslednje poznato stanje po rednom broju: ishodi otvaranja (i namera bez ishoda) i upisi stanja vrata.
 			var possiblyOpen = new HashSet<int>();
-			foreach (var opening in result.Openings.OrderBy(o => o.Sequence)) {
-				TrackPossiblyOpen(possiblyOpen, opening.DoorNumber, opening.Outcome);
+			var entries = result.Openings.Select(o => (o.Sequence, o.DoorNumber, Outcome: (string?)o.Outcome, State: (string?)null))
+				.Concat(result.DoorStates.Select(d => (d.Sequence, d.DoorNumber, Outcome: (string?)null, State: (string?)d.State)));
+			foreach (var entry in entries.OrderBy(e => e.Sequence)) {
+				if (entry.Outcome != null) {
+					TrackPossiblyOpen(possiblyOpen, entry.DoorNumber, entry.Outcome);
+				}
+				else if (entry.State == DoorStateValues.Closed) {
+					possiblyOpen.Remove(entry.DoorNumber);
+				}
+				else {
+					possiblyOpen.Add(entry.DoorNumber);
+				}
 			}
 			result.Phase = RemoteServicePhases.Ended;
 			result.EndMode = RemoteServiceEndModes.ProcessRestart;

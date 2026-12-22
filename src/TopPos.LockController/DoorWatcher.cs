@@ -85,6 +85,14 @@ namespace TopPos.LockController
 		int _moduleNo;
 		int _lastModuleNumber;
 
+		// Snimak stanja vrata za servisnu sesiju (GetDoorStatesSnapshot), odvojen od PreviousDoorStatuses: upisuje se odmah posle
+		// odgovora kontrolera, još u kontrolerskom pozivu (pre EndIo i otkazive pauze između modula), pa pauza (npr. rezervacija
+		// kiosk-a) ne odbacuje pročitano stanje, a obaveštavanje (StatusUpdateHandler) ostaje kakvo je bilo.
+		private readonly object _snapshotLock = new();
+		private readonly Dictionary<int, bool?> _snapshotIsOpen = [];
+		private readonly DateTimeOffset?[] _moduleReadAt;	// indeks = modul - 1; null = modul još nije pročitan
+		private readonly TimeProvider _timeProvider;
+
         private const int MinModuleNumber = 0x01;
 
         private readonly JsonSerializerOptions _jsonOptions;
@@ -108,10 +116,12 @@ namespace TopPos.LockController
 			Func<bool?, IEnumerable<DoorStatus>, CancellationToken, ValueTask>? statusUpdateHandler,
 			bool startImmediately,
             ILogger? logger,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			TimeProvider? timeProvider = null)
 		{
 			// _configuration= configuration;
 			_logger = logger;
+			_timeProvider = timeProvider ?? TimeProvider.System;
 			_client = client;
 			_data= new DoorWatcherData(numberOfDoors, _client.NumberOfDoorsPerController);
 
@@ -125,6 +135,7 @@ namespace TopPos.LockController
 
 			_moduleNo= -1;			// 1 ... x
 			_lastModuleNumber = GetModuleCount(_installedDoors, _client.NumberOfDoorsPerController);
+			_moduleReadAt = new DateTimeOffset?[_lastModuleNumber];
 
             _jsonOptions = new JsonSerializerOptions() { WriteIndented = true };
             _jsonOptions.Converters.Add(new DoorStatusCodeJsonConverter());
@@ -183,6 +194,36 @@ namespace TopPos.LockController
 		}
 
 		/// <summary>
+		/// Stanje svih vrata iz poslednjih čitanja modula, sa vremenom najstarijeg od njih; <c>null</c> dok nisu pročitani svi
+		/// moduli (npr. odmah posle starta). Vrata modula koji ne odgovara i vrata čiji je status poništen
+		/// (<see cref="InvalidateDoorStatus"/>) su nepoznata (<c>null</c>). Snimak u trenutku poziva, bez čitanja kontrolera.
+		/// </summary>
+		public DoorStatesSnapshot? GetDoorStatesSnapshot()
+		{
+			lock(_snapshotLock) {
+				if(_moduleReadAt.Any(t => t == null) || _snapshotIsOpen.Count != _installedDoors)
+					return null;
+				// isto kao GetUnavailableModules, i kad je modul proglašen nedostupnim, a njegov odgovor još nije u snimku
+				var unavailable = GetUnavailableModules();
+				var byDoor = _snapshotIsOpen.ToDictionary(d => d.Key,
+					d => unavailable.Contains((d.Key - 1) / _client.NumberOfDoorsPerController + 1) ? null : d.Value);
+				return new DoorStatesSnapshot(_moduleReadAt.Min()!.Value, byDoor);
+			}
+		}
+
+		// Odgovor kontrolera za jedan modul (ili modul proglašen nedostupnim: sva vrata null) ulazi u snimak stanja vrata.
+		private void UpdateSnapshot(List<DoorStatus> moduleDoorStatuses, DateTimeOffset readAt)
+		{
+			if(moduleDoorStatuses.Count == 0)
+				return;
+			lock(_snapshotLock) {
+				foreach(var door in moduleDoorStatuses)
+					_snapshotIsOpen[door.DoorNumber] = door.Status?.IsOpen;
+				_moduleReadAt[(moduleDoorStatuses[0].DoorNumber - 1) / _client.NumberOfDoorsPerController] = readAt;
+			}
+		}
+
+		/// <summary>
 		/// Ako promenjen status vrata van DoorWatcher
 		/// </summary>
 		/// <param name="doorNumber">Broj vrata</param>
@@ -190,6 +231,10 @@ namespace TopPos.LockController
 		public void InvalidateDoorStatus(int doorNumber)
 		{
 			_logger?.LogDebug($"{nameof(InvalidateDoorStatus)}: status vrata {doorNumber} je od sada nepoznat.");
+			lock(_snapshotLock) {
+				if(_snapshotIsOpen.ContainsKey(doorNumber))
+					_snapshotIsOpen[doorNumber] = null;
+			}
 
             if (_data!.PreviousDoorStatuses != null) {
 				DoorStatus? door = _data!.PreviousDoorStatuses.Find(d => d.DoorNumber == doorNumber);
@@ -216,6 +261,13 @@ namespace TopPos.LockController
 				var (firstDoor, lastDoor) = GetModuleDoorRange(_moduleNo, _installedDoors, _client.NumberOfDoorsPerController);
 				_logger?.LogDebug($"{nameof(DoorWatcher)}: {nameof(GetNextModuleDoorStatuses)}: provera statusa modula [{_moduleNo}], pozicije od {firstDoor} do {lastDoor}..");
 				var statuses = await _client.CheckDoorMultiple(_moduleNo, _readWriteTimeOut, _readWriteTimeOut, cancellationToken);
+				// Odgovor ulazi u snimak (i modul je dostupan) i kad je provera upravo otkazana, i to pre kraja poziva (PauseAsync ga
+				// čeka).
+				if(statuses != null) {
+					_data!.ModuleIsAvailable[_moduleNo-1]= true;
+					UpdateSnapshot(statuses.Take(lastDoor - firstDoor + 1).Select((status, j) => new DoorStatus(firstDoor + j, status)).ToList(),
+								   _timeProvider.GetUtcNow());
+				}
 				if(cancellationToken.IsCancellationRequested)
 					return null;
 				if(statuses != null) {
@@ -251,6 +303,7 @@ namespace TopPos.LockController
 						//		and create the report
 						for(int door = firstDoor; door <= lastDoor; door++)
 							currentDoorStatuses.Add(new DoorStatus(door, null));
+						UpdateSnapshot(currentDoorStatuses, _timeProvider.GetUtcNow());
 						// module to check next time 
 						_moduleNo++;
 					}

@@ -207,6 +207,107 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		/// <summary>Pokrenut DoorWatcher; čeka da prvi put prijavi stanje paketomata (IsLockerOperational != null = sva vrata viđena).</summary>
+		[Fact]
+		public async Task Snapshot_has_every_door_with_unknown_for_silent_module_and_oldest_read_time()
+		{
+			var before = DateTimeOffset.UtcNow;
+			var client = new FakeLockControllerClient(8, 20, unavailableModules: 2);
+			await using var run = await WatcherRun.StartAsync(client, 20);
+
+			var snapshot = run.Watcher.GetDoorStatesSnapshot();
+
+			Assert.NotNull(snapshot);
+			Assert.Equal(Enumerable.Range(1, 20), snapshot.IsOpenByDoor.Keys.Order());
+			Assert.All(Enumerable.Range(9, 8), d => Assert.Null(snapshot.IsOpenByDoor[d]));
+			Assert.All(Enumerable.Range(1, 8).Concat(Enumerable.Range(17, 4)), d => Assert.False(snapshot.IsOpenByDoor[d]));
+			Assert.InRange(snapshot.ReadAtUtc, before, DateTimeOffset.UtcNow);
+
+			run.Watcher.InvalidateDoorStatus(3);
+			Assert.Null(run.Watcher.GetDoorStatesSnapshot()!.IsOpenByDoor[3]);
+		}
+
+		[Fact]
+		public async Task Snapshot_time_is_the_oldest_module_read_of_the_last_round()
+		{
+			var time = new StepTime();
+			var client = new FakeLockControllerClient(8, 24);
+			await using var run = await WatcherRun.StartAsync(client, 24, timeProvider: time);
+			await run.Watcher.PauseAsync();
+			await Task.Delay(50);      // upis poslednjeg čitanja u snimak (posle kraja poziva kontroleru)
+
+			var snapshot = run.Watcher.GetDoorStatesSnapshot()!;
+
+			// Jedno vreme po pročitanom modulu (minut po pozivu): poslednja tri su tri različita modula, a najstarije od njih je
+			// treće od kraja.
+			Assert.Equal(StepTime.Start.AddMinutes(time.Calls - 2), snapshot.ReadAtUtc);
+		}
+
+		[Fact]
+		public async Task Snapshot_shows_doors_of_module_found_unavailable_as_unknown()
+		{
+			var unavailable = new[] { 0 };
+			var client = new FakeLockControllerClient(8, 24, unavailable);
+			await using var run = await WatcherRun.StartAsync(client, 24);
+
+			unavailable[0] = 2;
+			var deadline = DateTime.UtcNow.AddSeconds(5);
+			while (!run.Watcher.GetUnavailableModules().Contains(2) && DateTime.UtcNow < deadline)
+				await Task.Delay(1);
+
+			// Čim je modul proglašen nedostupnim (i pre nego što je njegov izveštaj u snimku): vrata modula nisu „zatvorena".
+			var snapshot = run.Watcher.GetDoorStatesSnapshot()!;
+			Assert.All(Enumerable.Range(9, 8), d => Assert.Null(snapshot.IsOpenByDoor[d]));
+			Assert.False(snapshot.IsOpenByDoor[1]);
+		}
+
+		[Fact]
+		public async Task Snapshot_keeps_reading_when_pause_cancels_processing_after_it()
+		{
+			// Odgovor modula stiže, a pauza (rezervacija kiosk-a) otkazuje obradu u razmaku od 30 s posle njega.
+			var client = new FakeLockControllerClient(8, 8) { InstalledDoorStatus = DoorStatusCode.Open };
+			using var cts = new CancellationTokenSource();
+			var watcher = new DoorWatcher(client, 8, TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(100),
+										  (_, _, _) => ValueTask.CompletedTask, startImmediately: true, logger: null, cts.Token);
+			var deadline = DateTime.UtcNow.AddSeconds(5);
+			while (client.RequestedModules.IsEmpty && DateTime.UtcNow < deadline)
+				await Task.Delay(10);
+			await Task.Delay(50);
+
+			await watcher.PauseAsync();
+
+			var snapshot = watcher.GetDoorStatesSnapshot();
+			Assert.NotNull(snapshot);
+			Assert.All(Enumerable.Range(1, 8), d => Assert.True(snapshot.IsOpenByDoor[d]));
+			Assert.Null(watcher.DoorStatuses);    // obaveštavanje nije stiglo do obrade (otkazano pauzom), snimak jeste
+			cts.Cancel();
+		}
+
+		[Fact]
+		public async Task Snapshot_is_null_until_every_module_is_read()
+		{
+			var client = new FakeLockControllerClient(8, 24) {
+				BeforeCheck = (module, ct) => module == 2 ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask,
+			};
+			await using var run = WatcherRun.Start(client, 24);
+			var deadline = DateTime.UtcNow.AddSeconds(5);
+			while (!client.RequestedModules.Contains(1) && DateTime.UtcNow < deadline)
+				await Task.Delay(10);
+			await Task.Delay(50);
+
+			Assert.Null(run.Watcher.GetDoorStatesSnapshot());
+		}
+
+		/// <summary>Svaki poziv GetUtcNow je minut posle prethodnog (prvi je <see cref="Start"/> + 1 min).</summary>
+		private sealed class StepTime : TimeProvider
+		{
+			public static readonly DateTimeOffset Start = new(2026, 12, 22, 10, 0, 0, TimeSpan.Zero);
+			private int _calls;
+
+			public int Calls => Volatile.Read(ref _calls);
+
+			public override DateTimeOffset GetUtcNow() => Start.AddMinutes(Interlocked.Increment(ref _calls));
+		}
+
 		private sealed class WatcherRun : IAsyncDisposable
 		{
 			private readonly CancellationTokenSource _cts = new();
@@ -218,7 +319,7 @@ namespace TopPos.Kiosk.Tests
 			public ConcurrentBag<int> ReportedDoors { get; } = new();
 
 			/// <summary>Pokrenut DoorWatcher, bez čekanja prvog izveštaja.</summary>
-			public static WatcherRun Start(ILockControllerClient client, int installedDoors, ILogger? logger = null)
+			public static WatcherRun Start(ILockControllerClient client, int installedDoors, ILogger? logger = null, TimeProvider? timeProvider = null)
 			{
 				var run = new WatcherRun();
 				run.Watcher = new DoorWatcher(client,
@@ -229,13 +330,15 @@ namespace TopPos.Kiosk.Tests
 					run.OnStatusUpdate,
 					startImmediately: true,
 					logger,
-					run._cts.Token);
+					run._cts.Token,
+					timeProvider);
 				return run;
 			}
 
-			public static async Task<WatcherRun> StartAsync(ILockControllerClient client, int installedDoors, ILogger? logger = null)
+			public static async Task<WatcherRun> StartAsync(ILockControllerClient client, int installedDoors, ILogger? logger = null,
+															TimeProvider? timeProvider = null)
 			{
-				var run = Start(client, installedDoors, logger);
+				var run = Start(client, installedDoors, logger, timeProvider);
 
 				var finished = await Task.WhenAny(run._lockerStateKnown.Task, Task.Delay(TimeSpan.FromSeconds(5)));
 				if (finished != run._lockerStateKnown.Task) {

@@ -45,7 +45,7 @@ namespace TopPos.AgentPipe.TestClient
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --courier-assist-begin <kod> [--idle <sekundi>] [--watch <sekundi>]
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --open-doors <sessionId> <vrata|all> [--watch <sekundi>]
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --remote-service-end <sessionId>
-					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --command-result <requestId> [--after <redni broj>]
+					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --command-result <requestId> [--after <redni broj>] [--door-states]
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --recipient-pickup <telefon> <šifra> <kod prisustva> [--watch <sekundi>]
 					  --pipe       ime pipe-a, Windows (podrazumevano TopPos.Kiosk.Agent.v1)
 					  --socket     putanja Unix socket-a, Linux (podrazumevano /run/toppos-kiosk/agent.v1.sock)
@@ -66,6 +66,7 @@ namespace TopPos.AgentPipe.TestClient
 					  --remote-service-end    EndRemoteService (serviser je u portalu potvrdio da je zatvorio vrata)
 					  --command-result        GetCommandResult, bez ClientInstanceId i roka (radi i posle restarta kioska)
 					  --after      GetCommandResult: samo upisi posle ovog rednog broja
+					  --door-states GetCommandResult: i stanje vrata (IncludeDoorStates); --watch ga uvek traži
 					  --recipient-pickup      RecipientPickup: podrška preuzima paket; kiosk otvara vrata kad korisnik unese kod prisustva
 					  --watch      posle komande prati status zadati broj sekundi i čita GetCommandResult na svaku promenu
 					  --request-id RequestId komande servisne sesije ili preuzimanja (podrazumevano nov GUID); za Begin je to i sessionId
@@ -265,7 +266,7 @@ namespace TopPos.AgentPipe.TestClient
 					request.Payload = JsonSerializer.SerializeToElement(options.Pickup, AgentJson.Options);
 					break;
 				default:
-					request = NewQuery(lockerId, options.Argument, options.AfterSequence);
+					request = NewQuery(lockerId, options.Argument, options.AfterSequence, options.IncludeDoorStates);
 					break;
 			}
 			if (options.RequestId != null && options.Command != AgentCommands.GetCommandResult) {
@@ -308,8 +309,11 @@ namespace TopPos.AgentPipe.TestClient
 			Console.WriteLine($"Praćenje operacije {operationId} {duration.TotalSeconds:0} s.");
 			var until = DateTime.UtcNow + duration;
 			int seenSequence = 0, fetchedSequence = 0, lastEntry = 0, queriedSequence = 0;
-			string? pending = null;
-			bool operationSeen = false, ended = false;
+			bool operationSeen = false, ended = false, more = false;
+			// Prvi upit odmah: odgovor na početnu komandu ne nosi stanje vrata, a početno stanje ne menja operationSequence.
+			var initial = NewQuery(lockerId, operationId, null, includeDoorStates: true);
+			string? pending = initial.RequestId;
+			await Send(pipe, initial);
 			while (DateTime.UtcNow < until) {
 				var body = await Read(pipe, until - DateTime.UtcNow);
 				if (body == null) {
@@ -340,6 +344,7 @@ namespace TopPos.AgentPipe.TestClient
 					pending = null;
 					PrintResult(response);
 					var (last, entry, hasMore) = SequencesOf(response);
+					more = hasMore;
 					lastEntry = Math.Max(lastEntry, entry);
 					fetchedSequence = hasMore ? lastEntry : Math.Max(fetchedSequence, last ?? queriedSequence);
 					// Preuzimanje: konačan je tek odgovor na upit poslat posle kraja.
@@ -348,8 +353,10 @@ namespace TopPos.AgentPipe.TestClient
 						return;
 					}
 				}
-				if (pending == null && seenSequence > fetchedSequence) {
-					var query = NewQuery(lockerId, operationId, lastEntry);
+				// Ostatak dnevnika se čita odmah, i kad status više ne javlja promene (npr. završena operacija).
+				if (pending == null && (more || seenSequence > fetchedSequence)) {
+					// Praćenje prikazuje i stanje vrata; redni brojevi (SequencesOf) ih uračunavaju.
+					var query = NewQuery(lockerId, operationId, lastEntry, includeDoorStates: true);
 					pending = query.RequestId;
 					queriedSequence = seenSequence;
 					await Send(pipe, query);
@@ -369,7 +376,8 @@ namespace TopPos.AgentPipe.TestClient
 			}
 			if (result.TryGetProperty("phase", out _)) {
 				var session = AgentJson.ReadResult<RemoteServiceResult>(response)!;
-				var entry = session.Openings.Select(o => o.Sequence).Concat(session.ModuleErrors.Select(e => e.Sequence)).DefaultIfEmpty(0).Max();
+				var entry = session.Openings.Select(o => o.Sequence).Concat(session.ModuleErrors.Select(e => e.Sequence))
+									 .Concat((session.DoorStates ?? []).Select(d => d.Sequence)).DefaultIfEmpty(0).Max();
 				return (session.LastSequence, entry, session.HasMore);
 			}
 			var open = AgentJson.ReadResult<OpenDoorsResult>(response)!;
@@ -407,6 +415,12 @@ namespace TopPos.AgentPipe.TestClient
 				foreach (var error in session.ModuleErrors) {
 					Console.WriteLine($"    #{error.Sequence} modul {error.ModuleNumber} ne odgovara ({error.AtUtc.ToLocalTime():HH:mm:ss})");
 				}
+				if (session.DoorStates != null) {
+					Console.WriteLine($"    početno stanje vrata: {session.DoorStatesBaselineAtUtc?.ToLocalTime().ToString("HH:mm:ss") ?? "nepoznato"}");
+				}
+				foreach (var state in session.DoorStates ?? []) {
+					Console.WriteLine($"    #{state.Sequence} stanje vrata {state.DoorNumber}: {state.State} ({state.ReadAtUtc.ToLocalTime():HH:mm:ss})");
+				}
 				if (session.DoorsNotClosed != null) {
 					Console.WriteLine($"    vrata bez „zatvoreno“ na kraju: [{string.Join(", ", session.DoorsNotClosed)}]");
 				}
@@ -426,11 +440,13 @@ namespace TopPos.AgentPipe.TestClient
 		}
 
 		// GetCommandResult samo čita: bez ClientInstanceId i roka, pa radi i posle restarta kioska.
-		private static AgentRequest NewQuery(string lockerId, string requestId, int? afterSequence) => new() {
+		private static AgentRequest NewQuery(string lockerId, string requestId, int? afterSequence, bool includeDoorStates = false) => new() {
 			RequestId = Guid.NewGuid().ToString("N"),
 			LockerId = lockerId,
 			Command = AgentCommands.GetCommandResult,
-			Payload = JsonSerializer.SerializeToElement(new GetCommandResultPayload { RequestId = requestId, AfterSequence = afterSequence }, AgentJson.Options),
+			Payload = JsonSerializer.SerializeToElement(new GetCommandResultPayload {
+				RequestId = requestId, AfterSequence = afterSequence, IncludeDoorStates = includeDoorStates,
+			}, AgentJson.Options),
 		};
 
 		// Rok iz jednog očitavanja sata: dva očitavanja bi dala rok malo duži od dozvoljenog, a kiosk ga strogo odbija.
@@ -517,6 +533,8 @@ namespace TopPos.AgentPipe.TestClient
 			/// <summary>null = sva vrata.</summary>
 			public List<int>? Doors { get; set; }
 			public int? AfterSequence { get; set; }
+			/// <summary>GetCommandResult: i stanje vrata (<see cref="GetCommandResultPayload.IncludeDoorStates"/>).</summary>
+			public bool IncludeDoorStates { get; set; }
 			public int WatchSeconds { get; set; }
 			/// <summary>RequestId komande (Begin, OpenDoors, End, RecipientPickup); null = nov GUID.</summary>
 			public string? RequestId { get; set; }
@@ -545,6 +563,7 @@ namespace TopPos.AgentPipe.TestClient
 				string? pipe = null, socket = null, statusLock = null, expectedExecutable = null;
 				string? locker = null, shutdown = null, layoutFile = null, layoutText = null, requestId = null, resultFile = null;
 				bool printResult = false;
+				bool includeDoorStates = false;
 				int subscribe = 0, squat = 0, watch = 0, after = -1;
 				int? idle = null;
 				uint? expectedUid = null;
@@ -586,6 +605,7 @@ namespace TopPos.AgentPipe.TestClient
 						case "--layout" when next != null: layoutFile = next; i++; break;
 						case "--layout-text" when next != null: layoutText = next; i++; break;
 						case "--print-result": printResult = true; break;
+						case "--door-states": includeDoorStates = true; break;
 						case "--idle" when next != null && int.TryParse(next, out var idleSeconds): idle = idleSeconds; i++; break;
 						case "--after" when next != null && int.TryParse(next, out after): i++; break;
 						case "--watch" when next != null && int.TryParse(next, out watch): i++; break;
@@ -616,6 +636,7 @@ namespace TopPos.AgentPipe.TestClient
 					remote.IdleSeconds = idle ?? (remote.Command == AgentCommands.BeginCourierAssist ? CourierAssistLimits.DefaultIdleTimeoutSeconds : 600);
 					remote.Doors = doors;
 					remote.AfterSequence = after >= 0 ? after : null;
+					remote.IncludeDoorStates = includeDoorStates;
 					remote.WatchSeconds = watch;
 					remote.RequestId = requestId;
 					remote.ResultFile = resultFile;

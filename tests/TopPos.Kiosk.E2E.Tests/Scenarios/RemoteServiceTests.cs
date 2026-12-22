@@ -330,8 +330,10 @@ namespace TopPos.E2E.Tests.Scenarios
 		/// <summary>
 		/// Pomoć kuriru (BeginCourierAssist): prijava kodom od 6 cifara na tastaturi; ekran bez rasporeda i dugmadi za
 		/// otvaranje. Portal sme samo jedna vrata: sva vrata i više vrata se odbijaju bez otključavanja, a jedna vrata se otvaraju
-		/// tačno jednom i ekran to javlja. Na ekranu nema dugmeta za kraj (izmena zahteva 22.12.2026): kraj je iz portala
-		/// (PortalConfirmed); rezultat nosi vrstu sesije.
+		/// tačno jednom i ekran to javlja. Stanje vrata (DoorStates): kad se vrata u simulatoru zatvore, praćenje vrata to
+		/// upisuje (log); GetCommandResult bez IncludeDoorStates (Agent pre DoorStates) ne nosi stanje vrata, a LastSequence
+		/// obuhvata i taj upis. Na ekranu nema dugmeta za kraj
+		/// (izmena zahteva 22.12.2026): kraj je iz portala (PortalConfirmed); rezultat nosi vrstu sesije.
 		/// </summary>
 		[SkippableFact]
 		public Task CourierAssist_LoginWithSixDigits_PortalOpensOneDoor_EndFromPortal()
@@ -371,7 +373,14 @@ namespace TopPos.E2E.Tests.Scenarios
 				AssertEachDoorUnlockedOnce(await kiosk.Locker.GetUnlocksAsync(unlockMark), [5]);
 				await kiosk.Ui.WaitForTextAsync("Otvorena su vrata 5");
 
+				int beforeClose = (await SessionResultAsync(kiosk, pipe, session)).LastSequence;
+				mark = kiosk.Log.Mark();
 				await kiosk.Locker.CloseDoorAsync(5);
+				await kiosk.WaitForLogLineAsync($"RemoteServiceSession {session}: vrata 5: {DoorStateValues.Open} → {DoorStateValues.Closed}", mark, TimeSpan.FromSeconds(30));
+				var withoutDoorStates = await SessionResultAsync(kiosk, pipe, session);
+				Assert.Null(withoutDoorStates.DoorStates);
+				Assert.Null(withoutDoorStates.DoorStatesBaselineAtUtc);
+				Assert.True(withoutDoorStates.LastSequence > beforeClose, "LastSequence mora obuhvatiti i upis zatvaranja vrata 5");
 				mark = kiosk.Log.Mark();
 				var (endExit, endResponse) = await LocalSystemAgentClient.RemoteServiceAsync(kiosk, pipe, "--remote-service-end", session, "--request-id", NewId());
 				Assert.Equal(0, endExit);
@@ -389,6 +398,7 @@ namespace TopPos.E2E.Tests.Scenarios
 		}
 
 		// ─── Koraci ───
+
 
 		private static string RequireAgent()
 		{

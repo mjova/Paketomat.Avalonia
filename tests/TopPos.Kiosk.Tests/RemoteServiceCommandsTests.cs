@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using TopPos.Agent.Contracts;
 using TopPos.Kiosk.AgentCommunication;
 using TopPos.Kiosk.Workflow;
+using TopPos.LockController;
 using Xunit;
 using FakeController = TopPos.Kiosk.Tests.RemoteServiceSessionTests.FakeController;
 using S = TopPos.Kiosk.Workflow.WorkflowState;
@@ -84,11 +85,13 @@ namespace TopPos.Kiosk.Tests
 			public AgentRequest End(string sessionId) => Request(AgentCommands.EndRemoteService, new EndRemoteServicePayload { SessionId = sessionId });
 
 			/// <summary>Upit bez ClientInstanceId i roka (radi i posle restarta kioska).</summary>
-			public AgentRequest Result(string requestId, int? afterSequence = null) => new() {
+			public AgentRequest Result(string requestId, int? afterSequence = null, bool includeDoorStates = false) => new() {
 				RequestId = Guid.NewGuid().ToString("N"),
 				LockerId = TestAgentClient.LockerId,
 				Command = AgentCommands.GetCommandResult,
-				Payload = JsonSerializer.SerializeToElement(new GetCommandResultPayload { RequestId = requestId, AfterSequence = afterSequence }, AgentJson.Options),
+				Payload = JsonSerializer.SerializeToElement(new GetCommandResultPayload {
+					RequestId = requestId, AfterSequence = afterSequence, IncludeDoorStates = includeDoorStates,
+				}, AgentJson.Options),
 			};
 
 			public AgentRequest Shutdown(string? requestId = null)
@@ -115,7 +118,8 @@ namespace TopPos.Kiosk.Tests
 
 		private async Task<Kiosk> StartKiosk(bool started = true, string lifecycle = KioskLifecycles.Ready, bool? operational = true,
 											 IReadOnlyList<int>? unavailableModules = null, Func<RemoteServiceSession, ValueTask>? showSession = null,
-											 Func<IRemoteServiceHost, IRemoteServiceHost>? wrapHost = null)
+											 Func<IRemoteServiceHost, IRemoteServiceHost>? wrapHost = null, DoorStatesSnapshot? doorStates = null,
+											 TimeSpan? doorScanInterval = null)
 		{
 			var time = new ManualTime(DateTimeOffset.UtcNow);
 			var status = new KioskStatusSource(TestAgentClient.LockerId, logger: null, time);
@@ -127,9 +131,11 @@ namespace TopPos.Kiosk.Tests
 			var journal = new AgentOperationJournal(JournalFolder, logger: null, time);
 			journal.Initialize(RemoteServiceManager.Recoverers);
 			var controller = new FakeController(8);
-			var host = new WorkflowRemoteServiceHost(m, coordinator, () => unavailableModules ?? [], () => Task.CompletedTask, logger: null, showSession);
+			var host = new WorkflowRemoteServiceHost(m, coordinator, () => unavailableModules ?? [], () => Task.CompletedTask, logger: null, showSession,
+													 () => doorStates);
 			var manager = new RemoteServiceManager(journal, status, controller, wrapHost?.Invoke(host) ?? host,
-												   new RemoteServiceSettings { LockerBoxCount = 16, DeadlineCheckInterval = null }, logger: null, time,
+												   new RemoteServiceSettings { LockerBoxCount = 16, DeadlineCheckInterval = null, DoorScanInterval = doorScanInterval },
+												   logger: null, time,
 												   delay: _ => Task.CompletedTask);
 			Kiosk? kiosk = null;
 			var dispatcher = new AgentCommandDispatcher([
@@ -159,6 +165,53 @@ namespace TopPos.Kiosk.Tests
 				Assert.True(DateTime.UtcNow < deadline, "uslov nije ispunjen u roku");
 				await Task.Delay(20);
 			}
+		}
+
+		// ─── DoorStates ────────────────────────────────────────────────────────────
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public async Task Door_states_start_from_DoorWatcher_and_changes_reach_Agent_after_sequence(bool courier)
+		{
+			var baselineAt = DateTimeOffset.UtcNow.AddSeconds(-30);
+			var byDoor = Enumerable.Range(1, 16).ToDictionary(d => d, d => (bool?)(d == 5));
+			var k = await StartKiosk(doorStates: new DoorStatesSnapshot(baselineAt, byDoor), doorScanInterval: TimeSpan.FromMilliseconds(10));
+			k.Controller.SetOpen(5, true);
+
+			var begin = courier ? k.Courier() : k.Begin();
+			var startedResponse = await k.Send(begin);
+			var started = Read<RemoteServiceResult>(startedResponse);
+			AssertWithoutDoorStates(startedResponse);    // odgovor na Begin ne nosi stanje vrata
+			Assert.Equal(started.LastSequence, k.Status.Current.OperationSequence);
+
+			var baseline = Read<RemoteServiceResult>(await k.Send(k.Result(begin.RequestId, includeDoorStates: true)));
+			Assert.Equal(baselineAt, baseline.DoorStatesBaselineAtUtc);
+			Assert.Equal([(5, DoorStateValues.Open)], baseline.DoorStates!.Select(d => (d.DoorNumber, d.State)));
+			Assert.Equal(started.LastSequence, baseline.LastSequence);
+
+			k.Controller.SetOpen(5, false);     // vrata zatvorena pre prijave: praćenje radi od početka sesije
+			await WaitUntilAsync(() => k.Status.Current.OperationSequence > started.LastSequence);
+
+			var changes = Read<RemoteServiceResult>(await k.Send(k.Result(begin.RequestId, afterSequence: started.LastSequence, includeDoorStates: true)));
+			Assert.Equal([(5, DoorStateValues.Closed)], changes.DoorStates!.Select(d => (d.DoorNumber, d.State)));
+			Assert.Empty(changes.Openings);
+			Assert.Equal(changes.LastSequence, k.Status.Current.OperationSequence);
+
+			// Agent bez IncludeDoorStates: ni stanja ni početnog vremena; LastSequence i dalje poslednji upis.
+			var oldResponse = await k.Send(k.Result(begin.RequestId));
+			AssertWithoutDoorStates(oldResponse);
+			var old = Read<RemoteServiceResult>(oldResponse);
+			Assert.False(old.HasMore);
+			Assert.Equal(changes.LastSequence, old.LastSequence);
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.End(begin.RequestId))).ResultCode);
+		}
+
+		// Svojstava stanja vrata nema u JSON-u odgovora (Agent pre DoorStates ih ne vidi ni kao prazna).
+		private static void AssertWithoutDoorStates(AgentCommandResult response)
+		{
+			Assert.False(response.Result!.Value.TryGetProperty("doorStates", out _));
+			Assert.False(response.Result!.Value.TryGetProperty("doorStatesBaselineAtUtc", out _));
 		}
 
 		// ─── BeginRemoteService ────────────────────────────────────────────────────

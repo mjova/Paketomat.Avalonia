@@ -108,6 +108,14 @@ namespace TopPos.Agent.Contracts
 		/// stižu uvek cela.
 		/// </summary>
 		public int? AfterSequence { get; set; }
+
+		/// <summary>
+		/// Rezultat sesije nosi i <see cref="RemoteServiceResult.DoorStates"/> i <see cref="RemoteServiceResult.DoorStatesBaselineAtUtc"/>,
+		/// a promene stanja vrata se broje u strane (<see cref="RemoteServiceLimits.MaxEntriesPerResult"/>, <see cref="RemoteServiceResult.HasMore"/>).
+		/// Bez njega (Agent pre DoorStates) strane čine samo otvaranja i greške modula; <see cref="RemoteServiceResult.LastSequence"/>
+		/// je u oba slučaja poslednji upis celog dnevnika.
+		/// </summary>
+		public bool IncludeDoorStates { get; set; }
 	}
 
 	/// <summary>Granice servisne sesije.</summary>
@@ -120,7 +128,7 @@ namespace TopPos.Agent.Contracts
 		/// <summary>Koliko kiosk čeka prijavu servisera posle <see cref="AgentCommands.BeginRemoteService"/>.</summary>
 		public const int AuthTimeoutSeconds = 120;
 		public const int MaxAuthAttempts = 3;
-		/// <summary>Najviše upisa (otvaranja i grešaka modula) u jednom rezultatu; ostatak se čita sa <see cref="GetCommandResultPayload.AfterSequence"/>.</summary>
+		/// <summary>Najviše upisa (otvaranja, grešaka modula i promena stanja vrata) u jednom rezultatu; ostatak se čita sa <see cref="GetCommandResultPayload.AfterSequence"/>.</summary>
 		public const int MaxEntriesPerResult = 200;
 	}
 
@@ -160,6 +168,25 @@ namespace TopPos.Agent.Contracts
 
 		/// <summary>Greške modula posle <see cref="GetCommandResultPayload.AfterSequence"/>, redom.</summary>
 		public List<ModuleError> ModuleErrors { get; set; } = [];
+
+		/// <summary>
+		/// Samo uz <see cref="GetCommandResultPayload.IncludeDoorStates"/>; inače (i u odgovorima na Begin i End) svojstva nema.
+		/// Promene stanja vrata posle <see cref="GetCommandResultPayload.AfterSequence"/>, redom: upis nastaje samo kad se stanje
+		/// vrata promeni. Prvi upisi sesije su vrata koja na početku nisu bila zatvorena (vreme
+		/// <see cref="DoorStatesBaselineAtUtc"/>); zatim ishodi otvaranja i čitanja vrata koja sesija prati (otvarana u sesiji i
+		/// ona koja na početku nisu bila zatvorena), dok čitanje ne pokaže zatvoreno.
+		/// </summary>
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+		public List<DoorStateChange>? DoorStates { get; set; }
+
+		/// <summary>
+		/// Vreme stanja vrata na početku sesije (poslednji krug DoorWatcher-a); vrata kojih nema među prvim upisima
+		/// <see cref="DoorStates"/> su tada bila zatvorena. <c>null</c>: kiosk nije imao očitavanje, pa je stanje svih vrata
+		/// nepoznato dok se ne pročitaju. Samo uz <see cref="GetCommandResultPayload.IncludeDoorStates"/>; svojstva nema kad je
+		/// <c>null</c>.
+		/// </summary>
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+		public DateTimeOffset? DoorStatesBaselineAtUtc { get; set; }
 
 		/// <summary>Redni broj poslednjeg upisa sesije.</summary>
 		public int LastSequence { get; set; }
@@ -207,6 +234,30 @@ namespace TopPos.Agent.Contracts
 		public int ModuleNumber { get; set; }
 
 		public DateTimeOffset AtUtc { get; set; }
+	}
+
+	/// <summary>Promena stanja jednih vrata u servisnoj sesiji (<see cref="RemoteServiceResult.DoorStates"/>).</summary>
+	public class DoorStateChange
+	{
+		/// <summary>Redni broj upisa u sesiji (isti niz kao otvaranja i greške modula).</summary>
+		public int Sequence { get; set; }
+
+		public int DoorNumber { get; set; }
+
+		/// <summary><see cref="DoorStateValues"/>.</summary>
+		public string State { get; set; } = "";
+
+		/// <summary>Kad je stanje pročitano (za početno stanje: <see cref="RemoteServiceResult.DoorStatesBaselineAtUtc"/>).</summary>
+		public DateTimeOffset ReadAtUtc { get; set; }
+	}
+
+	/// <summary>Stanja vrata (<see cref="DoorStateChange.State"/>).</summary>
+	public static class DoorStateValues
+	{
+		public const string Open = "Open";
+		public const string Closed = "Closed";
+		/// <summary>Modul nije odgovorio, ili je ishod otvaranja nepoznat.</summary>
+		public const string Unknown = "Unknown";
 	}
 
 	/// <summary>Faze servisne sesije (<see cref="RemoteServiceResult.Phase"/>).</summary>

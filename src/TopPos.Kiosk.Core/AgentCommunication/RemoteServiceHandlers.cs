@@ -171,7 +171,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (error != null) {
 				return new(AgentResultCodes.InvalidRequest, error);
 			}
-			return manager.GetCommandResult(payload!.RequestId, payload.AfterSequence);
+			return manager.GetCommandResult(payload!.RequestId, payload.AfterSequence, payload.IncludeDoorStates);
 		}
 	}
 

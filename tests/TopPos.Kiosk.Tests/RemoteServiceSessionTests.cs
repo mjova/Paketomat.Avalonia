@@ -49,14 +49,41 @@ namespace TopPos.Kiosk.Tests
 			public ValueTask<DoorStatusCode[]?> CheckDoorMultiple(int moduleNumber, TimeSpan? receiveTimeout, CancellationToken cancellationToken)
 			{
 				CheckedModules.Enqueue(moduleNumber);
-				if (SilentModules.Contains(moduleNumber)) {
-					return ValueTask.FromResult<DoorStatusCode[]?>(null);
+				// Praćenje vrata čita sa druge niti dok test menja stanje (SetOpen, SetSilent).
+				lock (OpenDoorsAtEnd) {
+					if (SilentModules.Contains(moduleNumber)) {
+						return ValueTask.FromResult<DoorStatusCode[]?>(null);
+					}
+					var first = (moduleNumber - 1) * doorsPerModule + 1;
+					var statuses = Enumerable.Range(first, doorsPerModule)
+											 .Select(d => OpenDoorsAtEnd.Contains(d) ? DoorStatusCode.Open : DoorStatusCode.Closed)
+											 .ToArray();
+					return ValueTask.FromResult<DoorStatusCode[]?>(statuses);
 				}
-				var first = (moduleNumber - 1) * doorsPerModule + 1;
-				var statuses = Enumerable.Range(first, doorsPerModule)
-										 .Select(d => OpenDoorsAtEnd.Contains(d) ? DoorStatusCode.Open : DoorStatusCode.Closed)
-										 .ToArray();
-				return ValueTask.FromResult<DoorStatusCode[]?>(statuses);
+			}
+
+			public void SetOpen(int door, bool open)
+			{
+				lock (OpenDoorsAtEnd) {
+					if (open) {
+						OpenDoorsAtEnd.Add(door);
+					}
+					else {
+						OpenDoorsAtEnd.Remove(door);
+					}
+				}
+			}
+
+			public void SetSilent(int module, bool silent)
+			{
+				lock (OpenDoorsAtEnd) {
+					if (silent) {
+						SilentModules.Add(module);
+					}
+					else {
+						SilentModules.Remove(module);
+					}
+				}
 			}
 
 			public ValueTask<DoorStatusCode[]?> CheckDoorMultiple(int moduleNumber, CancellationToken cancellationToken)
@@ -79,13 +106,22 @@ namespace TopPos.Kiosk.Tests
 		private readonly KioskStatusSource _status;
 		private readonly ConcurrentQueue<TimeSpan> _delays = new();
 		private int _endedCalls;
+		private readonly List<RemoteServiceSession> _scanning = [];
 
 		public RemoteServiceSessionTests()
 		{
 			_status = new KioskStatusSource("L1", logger: null, _time);
 		}
 
-		public void Dispose() => _dir.Delete(recursive: true);
+		public void Dispose()
+		{
+			// Praćenje vrata upisuje u dnevnik sa druge niti: kraj sesije čeka i njegov upis, pa tek onda folder sme da se obriše.
+			foreach (var session in _scanning) {
+				session.EndFromPortalAsync().GetAwaiter().GetResult();
+				session.Dispose();
+			}
+			_dir.Delete(recursive: true);
+		}
 
 		private string Folder => Path.Combine(_dir.FullName, "AgentOperations");
 
@@ -98,26 +134,41 @@ namespace TopPos.Kiosk.Tests
 
 		private RemoteServiceSession Create(FakeController controller, AgentOperationJournal? journal = null, int lockerBoxCount = 16,
 											TimeSpan? commandGap = null, Func<Task>? pauseDoorWatcher = null,
-											string kind = RemoteServiceKinds.RemoteService)
-			=> new(new RemoteServiceSessionOptions {
+											string kind = RemoteServiceKinds.RemoteService, DoorStatesSnapshot? baseline = null,
+											TimeSpan? scanInterval = null, IReadOnlyList<int>? unavailableModules = null,
+											Func<TimeSpan, Task>? delay = null, Action<int>? invalidateDoorWatcher = null)
+		{
+			var session = new RemoteServiceSession(new RemoteServiceSessionOptions {
 						SessionId = __sessionId,
 						Kind = kind,
 						PresenceCode = __code,
 						IdleTimeout = TimeSpan.FromSeconds(600),
 						LockerBoxCount = lockerBoxCount,
 						CommandGap = commandGap ?? TimeSpan.Zero,
-						UnavailableModulesAtStart = [],
+						UnavailableModulesAtStart = unavailableModules ?? [],
+						DoorStatesBaseline = baseline,
+						DoorScanInterval = scanInterval,
 					},
 					controller, journal ?? OpenJournal(), _status, logger: null, _time,
 					pauseDoorWatcher,
-					delay: d => { _delays.Enqueue(d); return Task.CompletedTask; },
-					onEnded: _ => Interlocked.Increment(ref _endedCalls));
+					delay: delay ?? (d => { _delays.Enqueue(d); return Task.CompletedTask; }),
+					onEnded: _ => Interlocked.Increment(ref _endedCalls),
+					invalidateDoorWatcher: invalidateDoorWatcher);
+			if (scanInterval != null) {
+				_scanning.Add(session);
+			}
+			return session;
+		}
 
 		private async Task<RemoteServiceSession> Active(FakeController controller, AgentOperationJournal? journal = null, int lockerBoxCount = 16,
-														TimeSpan? commandGap = null, string kind = RemoteServiceKinds.RemoteService)
+														TimeSpan? commandGap = null, string kind = RemoteServiceKinds.RemoteService,
+														DoorStatesSnapshot? baseline = null, TimeSpan? scanInterval = null,
+														IReadOnlyList<int>? unavailableModules = null, Func<TimeSpan, Task>? delay = null)
 		{
-			var session = Create(controller, journal, lockerBoxCount, commandGap, kind: kind);
+			var session = Create(controller, journal, lockerBoxCount, commandGap, kind: kind, baseline: baseline, scanInterval: scanInterval,
+								 unavailableModules: unavailableModules, delay: delay);
 			Assert.True(await session.StartAsync());
+			session.StartDoorScan();
 			Assert.Equal(PresenceCodeResult.Accepted, await session.SubmitPresenceCodeAsync(__code));
 			return session;
 		}
@@ -366,12 +417,16 @@ namespace TopPos.Kiosk.Tests
 
 			await OpenAndWait(session, [1, 9, 10]);
 
-			var result = session.GetResult();
-			// prijava 1, vrata 1 → 2, vrata 9 → 3, greška modula 2 → 4, vrata 10 → 5
-			Assert.Equal([2, 3, 5], result.Openings.Select(o => o.Sequence));
-			Assert.Equal([4], result.ModuleErrors.Select(e => e.Sequence));
-			Assert.Equal(5, result.LastSequence);
-			Assert.Equal(5, _status.Current.OperationSequence);
+			var result = session.GetResult(includeDoorStates: true);
+			// prijava 1, vrata 1 → 2, stanje vrata 1 → 3, vrata 9 → 4, greška modula 2 → 5, stanje vrata 9 → 6, vrata 10 → 7
+			// (komanda nije poslata, pa stanje ne menja)
+			Assert.Equal([2, 4, 7], result.Openings.Select(o => o.Sequence));
+			Assert.Equal([5], result.ModuleErrors.Select(e => e.Sequence));
+			Assert.Equal([(3, 1, DoorStateValues.Open), (6, 9, DoorStateValues.Unknown)],
+						 result.DoorStates!.Select(d => (d.Sequence, d.DoorNumber, d.State)));
+			Assert.Null(result.DoorStatesBaselineAtUtc);
+			Assert.Equal(7, result.LastSequence);
+			Assert.Equal(7, _status.Current.OperationSequence);
 		}
 
 		[Fact]
@@ -852,6 +907,365 @@ namespace TopPos.Kiosk.Tests
 			var recovered = RemoteServiceSession.RecoverSessionRecord(record);
 
 			Assert.Equal(kind, recovered.Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!.Kind);
+		}
+
+		// --- stanje vrata (DoorStates) ---
+
+		private static readonly TimeSpan __scan = TimeSpan.FromMilliseconds(10);
+
+		/// <summary>Snimak DoorWatcher-a za 16 vrata: sva zatvorena, osim zadatih.</summary>
+		private DoorStatesSnapshot Baseline(params (int Door, bool? IsOpen)[] notClosed)
+		{
+			var byDoor = Enumerable.Range(1, 16).ToDictionary(d => d, _ => (bool?)false);
+			foreach (var (door, isOpen) in notClosed) {
+				byDoor[door] = isOpen;
+			}
+			return new DoorStatesSnapshot(_time.Now.AddSeconds(-20), byDoor);
+		}
+
+		private static List<(int Door, string State)> States(RemoteServiceResult result)
+			=> result.DoorStates!.Select(d => (d.DoorNumber, d.State)).ToList();
+
+		[Fact]
+		public async Task Baseline_writes_only_doors_that_are_not_closed_with_the_round_time()
+		{
+			var baseline = Baseline((2, true), (3, null));
+			var session = Create(new FakeController(8), baseline: baseline);
+
+			Assert.True(await session.StartAsync());
+
+			var result = session.GetResult(includeDoorStates: true);
+			Assert.Equal([(2, DoorStateValues.Open), (3, DoorStateValues.Unknown)], States(result));
+			Assert.All(result.DoorStates!, d => Assert.Equal(baseline.ReadAtUtc, d.ReadAtUtc));
+			Assert.Equal([1, 2], result.DoorStates!.Select(d => d.Sequence));
+			Assert.Equal(baseline.ReadAtUtc, result.DoorStatesBaselineAtUtc);
+			Assert.Equal(2, result.LastSequence);
+			Assert.Equal(2, _status.Current.OperationSequence);
+			Assert.Equal(baseline.ReadAtUtc, ReadSessionFile().DoorStatesBaselineAtUtc);
+		}
+
+		[Theory]
+		[InlineData(RemoteServiceKinds.RemoteService)]
+		[InlineData(RemoteServiceKinds.CourierAssist)]
+		public async Task Opened_door_is_scanned_until_closed_and_only_changes_are_written(string kind)
+		{
+			var controller = new FakeController(8);
+			controller.SetOpen(5, true);    // vrata ostaju otvorena posle otvaranja
+			var session = await Active(controller, kind: kind, scanInterval: __scan);
+
+			await OpenAndWait(session, [5], requestId: "r1");
+			await WaitUntilAsync(() => controller.CheckedModules.Count >= 3);
+
+			Assert.Equal([(5, DoorStateValues.Open)], States(session.GetResult(includeDoorStates: true)));    // ponovljeno „otvoreno" nije upis
+			Assert.All(controller.CheckedModules, m => Assert.Equal(1, m));            // samo modul otvaranih vrata
+
+			controller.SetOpen(5, false);
+			await WaitUntilAsync(() => session.GetResult(includeDoorStates: true).DoorStates!.Count == 2);
+			int reads = controller.CheckedModules.Count;
+			await Task.Delay(100);
+
+			var result = session.GetResult(includeDoorStates: true);
+			Assert.Equal([(5, DoorStateValues.Open), (5, DoorStateValues.Closed)], States(result));
+			Assert.Equal(reads, controller.CheckedModules.Count);                     // zatvorena vrata se više ne čitaju
+			Assert.Equal(result.LastSequence, result.DoorStates![^1].Sequence);
+			Assert.Equal(result.LastSequence, _status.Current.OperationSequence);
+		}
+
+		[Fact]
+		public async Task Baseline_open_door_is_scanned_without_opening_and_other_modules_are_not_read()
+		{
+			var controller = new FakeController(8);
+			var session = await Active(controller, baseline: Baseline((12, true)), scanInterval: __scan);
+
+			await WaitUntilAsync(() => session.GetResult(includeDoorStates: true).DoorStates!.Count == 2);
+			await Task.Delay(50);
+
+			Assert.Equal([(12, DoorStateValues.Open), (12, DoorStateValues.Closed)], States(session.GetResult(includeDoorStates: true)));
+			Assert.Equal([2], controller.CheckedModules.Distinct());
+			Assert.Single(controller.CheckedModules);
+		}
+
+		[Fact]
+		public async Task Reopened_door_returns_to_scan()
+		{
+			var controller = new FakeController(8);
+			var session = await Active(controller, scanInterval: __scan);
+			await OpenAndWait(session, [5], requestId: "r1");     // kontroler javlja otvoreno, čitanje zatvoreno
+			await WaitUntilAsync(() => session.GetResult(includeDoorStates: true).DoorStates!.Count == 2);
+
+			controller.SetOpen(5, true);
+			await OpenAndWait(session, [5], requestId: "r2");
+			await WaitUntilAsync(() => controller.CheckedModules.Count >= 3);
+			controller.SetOpen(5, false);
+			await WaitUntilAsync(() => session.GetResult(includeDoorStates: true).DoorStates!.Count == 4);
+
+			Assert.Equal([(5, DoorStateValues.Open), (5, DoorStateValues.Closed), (5, DoorStateValues.Open), (5, DoorStateValues.Closed)],
+						 States(session.GetResult(includeDoorStates: true)));
+		}
+
+		[Fact]
+		public async Task Silent_module_makes_its_doors_Unknown_with_one_module_error()
+		{
+			var controller = new FakeController(8);
+			controller.SetSilent(1, true);
+			var session = await Active(controller, baseline: Baseline((3, true)), scanInterval: __scan);
+
+			await WaitUntilAsync(() => session.GetResult(includeDoorStates: true).ModuleErrors.Count == 1);
+			await Task.Delay(50);
+
+			var result = session.GetResult(includeDoorStates: true);
+			Assert.Equal([(3, DoorStateValues.Open), (1, DoorStateValues.Unknown), (2, DoorStateValues.Unknown),
+						  (3, DoorStateValues.Unknown), (4, DoorStateValues.Unknown), (5, DoorStateValues.Unknown),
+						  (6, DoorStateValues.Unknown), (7, DoorStateValues.Unknown), (8, DoorStateValues.Unknown)], States(result));
+			Assert.Single(result.ModuleErrors);
+			Assert.Single(controller.CheckedModules);    // modul bez odgovora se ponovo čita tek posle dužeg razmaka
+		}
+
+		[Fact]
+		public async Task Module_unavailable_at_start_gets_no_new_module_error_in_scan()
+		{
+			var controller = new FakeController(8);
+			controller.SetSilent(1, true);
+			var session = await Active(controller, baseline: Baseline((3, null)), scanInterval: __scan, unavailableModules: [1]);
+
+			await WaitUntilAsync(() => controller.CheckedModules.Count == 1);
+			await Task.Delay(50);
+
+			Assert.Empty(session.GetResult(includeDoorStates: true).ModuleErrors);
+		}
+
+		[Fact]
+		public async Task Opening_has_priority_over_scan()
+		{
+			var controller = new FakeController(8);
+			var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			controller.BeforeOpen = _ => release.Task;
+			controller.SetOpen(3, true);
+			var session = await Active(controller, baseline: Baseline((3, true)), scanInterval: __scan);
+			await WaitUntilAsync(() => controller.CheckedModules.Count >= 2);
+
+			var start = await session.StartOpenDoorsAsync([12, 13], false, DoorOpenSources.Portal, "r1");
+			await WaitUntilAsync(() => session.DoorInProgress == 12);
+			int reads = controller.CheckedModules.Count;
+			await Task.Delay(100);
+			Assert.Equal(reads, controller.CheckedModules.Count);
+
+			release.SetResult();
+			await start.Completion!;
+			await WaitUntilAsync(() => controller.CheckedModules.Count > reads);
+		}
+
+		[Fact]
+		public async Task End_reading_writes_changes_of_tracked_doors_only()
+		{
+			var controller = new FakeController(8);
+			var session = await Active(controller, baseline: Baseline());
+			controller.SetOpen(4, true);
+
+			var (_, ended) = await session.EndFromPortalAsync();
+
+			Assert.Null(ended!.DoorStates);       // odgovor na kraj ne nosi stanje vrata (samo GetCommandResult sa IncludeDoorStates)
+			var result = session.GetResult(includeDoorStates: true);
+			Assert.Equal([(4, DoorStateValues.Open)], States(result));
+			Assert.Equal([4], result.DoorsNotClosed!);
+			Assert.True(result.LastSequence > result.DoorStates![0].Sequence);
+		}
+
+		[Fact]
+		public async Task Without_baseline_end_reading_writes_no_states_for_doors_not_opened()
+		{
+			var controller = new FakeController(8);
+			var session = await Active(controller);
+			controller.SetOpen(4, true);
+
+			var (_, ended) = await session.EndFromPortalAsync();
+
+			var result = session.GetResult(includeDoorStates: true);
+			Assert.Empty(result.DoorStates!);
+			Assert.Null(result.DoorStatesBaselineAtUtc);
+			Assert.Equal([4], ended!.DoorsNotClosed!);
+		}
+
+		[Fact]
+		public async Task Neighbor_found_open_does_not_keep_scanning_after_tracked_door_closes()
+		{
+			var controller = new FakeController(8);
+			controller.SetOpen(3, true);
+			var session = await Active(controller, baseline: Baseline((3, true)), scanInterval: __scan);
+			await WaitUntilAsync(() => controller.CheckedModules.Count >= 1);
+
+			controller.SetOpen(3, false);
+			controller.SetOpen(4, true);     // susedna vrata, sesija ih nije otvarala
+			await WaitUntilAsync(() => session.GetResult(includeDoorStates: true).DoorStates!.Count == 3);
+			int reads = controller.CheckedModules.Count;
+			await Task.Delay(100);
+
+			Assert.Equal([(3, DoorStateValues.Open), (3, DoorStateValues.Closed), (4, DoorStateValues.Open)], States(session.GetResult(includeDoorStates: true)));
+			Assert.Equal(reads, controller.CheckedModules.Count);
+			var (_, ended) = await session.EndFromPortalAsync();
+			Assert.Equal([4], ended!.DoorsNotClosed!);
+		}
+
+		[Fact]
+		public async Task Scan_waiting_for_bus_gap_yields_to_opening()
+		{
+			var controller = new FakeController(8);
+			var gap = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			int delays = 0;
+			int readsAtOpen = -1;
+			controller.BeforeOpen = _ => {
+				readsAtOpen = controller.CheckedModules.Count;
+				return Task.CompletedTask;
+			};
+			// Prvi razmak magistrale je razmak praćenja (prva komanda sesije): zadržava se dok ne stigne otvaranje.
+			var session = await Active(controller, baseline: Baseline((3, true)), scanInterval: __scan, commandGap: TimeSpan.FromSeconds(1),
+									   delay: _ => Interlocked.Increment(ref delays) == 1 ? gap.Task : Task.CompletedTask);
+			await WaitUntilAsync(() => Volatile.Read(ref delays) == 1);
+
+			var start = await session.StartOpenDoorsAsync([12], false, DoorOpenSources.Portal, "r1");
+			gap.SetResult();
+			await start.Completion!;
+
+			Assert.Equal(0, readsAtOpen);    // praćenje posle razmaka nije čitalo: prva komanda je otvaranje
+		}
+
+		[Fact]
+		public async Task Screen_end_list_follows_door_readings()
+		{
+			var controller = new FakeController(8);
+			controller.SetOpen(2, true);
+			var session = await Active(controller, baseline: Baseline((2, true)), scanInterval: __scan);
+			Assert.Equal([2], session.DoorsPossiblyOpen());           // otvorena na početku, bez otvaranja u sesiji
+
+			controller.SetOpen(5, true);
+			await OpenAndWait(session, [5], requestId: "r1");
+			await WaitUntilAsync(() => session.DoorsPossiblyOpen().Count == 2);
+			var shown = session.DoorsPossiblyOpen(out int version);
+
+			controller.SetOpen(2, false);
+			controller.SetOpen(5, false);
+			controller.SetOpen(6, true);                                // susedna vrata nađena otvorena: nova verzija spiska
+			await WaitUntilAsync(() => session.DoorsPossiblyOpen().SequenceEqual([6]));
+
+			Assert.Equal([2, 5], shown);
+			Assert.Equal(RemoteServiceSession.EndPromptOutdated, (await session.EndFromScreenAsync(version)).ResultCode);
+		}
+
+		[Fact]
+		public async Task Sent_opening_invalidates_door_in_DoorWatcher()
+		{
+			var controller = new FakeController(8);
+			controller.Attempts[6] = DoorOpenAttempt.NotSent;
+			var invalidated = new ConcurrentQueue<int>();
+			var session = Create(controller, invalidateDoorWatcher: invalidated.Enqueue);
+			await session.StartAsync();
+			await session.SubmitPresenceCodeAsync(__code);
+
+			await OpenAndWait(session, [5, 6], requestId: "r1");
+
+			Assert.Equal([5], invalidated);     // vrata 6: komanda nije poslata, stanje se ne menja
+		}
+
+		[Fact]
+		public async Task End_before_login_lists_doors_known_not_closed()
+		{
+			var controller = new FakeController(8);
+			var session = Create(controller, baseline: Baseline((2, true), (3, null)));
+			await session.StartAsync();
+
+			var (_, ended) = await session.EndFromPortalAsync();
+
+			Assert.Equal(RemoteServiceEndModes.PortalCancelled, ended!.EndMode);
+			Assert.Equal([2, 3], ended.DoorsNotClosed!);
+			Assert.Empty(controller.CheckedModules);
+		}
+
+		[Fact]
+		public void Recovery_lists_doors_by_last_known_state()
+		{
+			var stored = new RemoteServiceResult {
+				SessionId = __sessionId,
+				Phase = RemoteServicePhases.Active,
+				Openings = [
+					new DoorOpening { Sequence = 3, DoorNumber = 5, Outcome = DoorOpenOutcomes.OpenConfirmed },
+					new DoorOpening { Sequence = 6, DoorNumber = 7, Outcome = DoorOpenOutcomes.OutcomeUnknown },     // namera bez ishoda
+				],
+				DoorStates = [
+					new DoorStateChange { Sequence = 1, DoorNumber = 2, State = DoorStateValues.Open },              // početno, bez otvaranja
+					new DoorStateChange { Sequence = 4, DoorNumber = 5, State = DoorStateValues.Open },
+					new DoorStateChange { Sequence = 5, DoorNumber = 5, State = DoorStateValues.Closed },
+					new DoorStateChange { Sequence = 2, DoorNumber = 7, State = DoorStateValues.Closed },
+				],
+				LastSequence = 5,
+			};
+			var record = new AgentOperationRecord {
+				RequestId = __sessionId,
+				Command = AgentCommands.BeginRemoteService,
+				ResultCode = AgentResultCodes.InProgress,
+				Result = AgentJson.ToResult(stored),
+				CreatedUtc = _time.Now,
+			};
+
+			var recovered = RemoteServiceSession.RecoverSessionRecord(record).Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!;
+
+			Assert.Equal([2, 7], recovered.DoorsNotClosed!);
+			// namera bez ishoda: vrata 7 su posle „zatvoreno" nepoznata (nov upis pre kraja)
+			var unknown = recovered.DoorStates![^1];
+			Assert.Equal((7, 7, DoorStateValues.Unknown), (unknown.Sequence, unknown.DoorNumber, unknown.State));
+			Assert.Equal(8, recovered.LastSequence);
+		}
+
+		[Fact]
+		public void Page_counts_door_states_with_other_entries()
+		{
+			var full = new RemoteServiceResult {
+				SessionId = __sessionId,
+				Openings = [new DoorOpening { Sequence = 2, DoorNumber = 1 }],
+				DoorStates = Enumerable.Range(1, 250).Select(i => new DoorStateChange { Sequence = i == 1 ? 1 : i + 1, DoorNumber = i, State = DoorStateValues.Open }).ToList(),
+				DoorStatesBaselineAtUtc = _time.Now,
+				LastSequence = 251,
+			};
+
+			var first = RemoteServiceSession.Page(full, afterSequence: null, includeDoorStates: true);
+			Assert.Equal(RemoteServiceLimits.MaxEntriesPerResult, first.Openings.Count + first.DoorStates!.Count);
+			Assert.Single(first.Openings);
+			Assert.True(first.HasMore);
+			Assert.Equal(_time.Now, first.DoorStatesBaselineAtUtc);
+
+			var second = RemoteServiceSession.Page(full, first.DoorStates!.Max(d => d.Sequence), includeDoorStates: true);
+			Assert.Equal(51, second.DoorStates!.Count);
+			Assert.False(second.HasMore);
+
+			// Agent pre DoorStates: stanje vrata se izbacuje pre podele na strane, pa nema „još upisa" bez novih upisa.
+			var old = RemoteServiceSession.Page(full, afterSequence: null);
+			Assert.Single(old.Openings);
+			Assert.Null(old.DoorStates);
+			Assert.Null(old.DoorStatesBaselineAtUtc);
+			Assert.False(old.HasMore);
+			Assert.Equal(251, old.LastSequence);
+		}
+
+		[Fact]
+		public void Recovery_puts_end_after_door_state_entries()
+		{
+			var stored = new RemoteServiceResult {
+				SessionId = __sessionId,
+				Phase = RemoteServicePhases.Active,
+				DoorStates = [new DoorStateChange { Sequence = 7, DoorNumber = 3, State = DoorStateValues.Closed }],
+				LastSequence = 7,
+			};
+			var record = new AgentOperationRecord {
+				RequestId = __sessionId,
+				Command = AgentCommands.BeginRemoteService,
+				ResultCode = AgentResultCodes.InProgress,
+				Result = AgentJson.ToResult(stored),
+				CreatedUtc = _time.Now,
+			};
+
+			var recovered = RemoteServiceSession.RecoverSessionRecord(record).Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!;
+
+			Assert.Equal(8, recovered.LastSequence);
+			Assert.Single(recovered.DoorStates!);
 		}
 	}
 }

@@ -26,6 +26,12 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <summary>Moduli koje DoorWatcher vidi kao nedostupne.</summary>
 		IReadOnlyList<int> GetUnavailableModules();
 
+		/// <summary>Stanje vrata iz poslednjeg kruga DoorWatcher-a (početak <see cref="RemoteServiceResult.DoorStates"/>); null = nema očitavanja.</summary>
+		DoorStatesSnapshot? GetDoorStates() => null;
+
+		/// <summary>Sesija je poslala komandu otvaranja: stanje tih vrata u DoorWatcher-u (i snimku za sledeću sesiju) je nepoznato.</summary>
+		void InvalidateDoorState(int doorNumber) { }
+
 		/// <summary>Čeka da se završi provera DoorWatcher-a koja je bila u toku.</summary>
 		Task PauseDoorWatcherAsync();
 	}
@@ -41,6 +47,9 @@ namespace TopPos.Kiosk.AgentCommunication
 		public TimeSpan? ReceiveTimeout { get; init; }
 
 		public TimeSpan? DeadlineCheckInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+		/// <summary>Najmanji razmak dva čitanja istog modula pri praćenju vrata u sesiji; <c>null</c> = vrata se ne prate.</summary>
+		public TimeSpan? DoorScanInterval { get; init; }
 
 		/// <summary>Razmak magistrale po tipu kontrolera.</summary>
 		public static TimeSpan CommandGapFor(string controllerType)
@@ -193,9 +202,12 @@ namespace TopPos.Kiosk.AgentCommunication
 				ReceiveTimeout = _settings.ReceiveTimeout,
 				Fingerprint = fingerprint,
 				DeadlineCheckInterval = _settings.DeadlineCheckInterval,
+				DoorStatesBaseline = _host.GetDoorStates(),
+				DoorScanInterval = _settings.DoorScanInterval,
 			};
 			var session = new RemoteServiceSession(options, _controller, _journal, _status, _logger, _timeProvider,
-													_host.PauseDoorWatcherAsync, _delay, onEnded: ended => OnEnded(ended, lease));
+													_host.PauseDoorWatcherAsync, _delay, onEnded: ended => OnEnded(ended, lease),
+													invalidateDoorWatcher: _host.InvalidateDoorState);
 			lock (_lock) {
 				_current = session;
 			}
@@ -264,6 +276,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				bool saved = await session.AbortStartAsync((busy.ResultCode, busy.Message!), (failed.ResultCode, failed.Message!)).ConfigureAwait(false);
 				return saved ? busy : failed;
 			}
+			session.StartDoorScan();
 			var result = session.GetResult();
 			var notes = new List<string>();
 			if (result.UnavailableModulesAtStart.Count > 0) {
@@ -387,7 +400,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		// ─── GetCommandResult ──────────────────────────────────────────────────
 
 		/// <summary>Ishod ranije komande iz dnevnika; za sesiju i otvaranje koji traju — iz memorije, uz dosadašnji deo.</summary>
-		public AgentCommandResult GetCommandResult(string requestId, int? afterSequence)
+		/// <param name="includeDoorStates"><see cref="GetCommandResultPayload.IncludeDoorStates"/>.</param>
+		public AgentCommandResult GetCommandResult(string requestId, int? afterSequence, bool includeDoorStates = false)
 		{
 			if (!_journal.TryGet(requestId, out var record)) {
 				return new(AgentResultCodes.ResultNotFound, "Kiosk nema zapis o ovom zahtevu (zapisi se čuvaju 7 dana).");
@@ -396,9 +410,9 @@ namespace TopPos.Kiosk.AgentCommunication
 				case AgentCommands.BeginRemoteService:
 				case AgentCommands.BeginCourierAssist:
 					if (Find(requestId) is { } live) {
-						return new(AgentResultCodes.InProgress, null) { Result = ToResult(live.GetResult(afterSequence)) };
+						return new(AgentResultCodes.InProgress, null) { Result = ToResult(live.GetResult(afterSequence, includeDoorStates)) };
 					}
-					return new(record.ResultCode, record.Message) { Result = ToResult(ReadSessionResult(record, afterSequence)) };
+					return new(record.ResultCode, record.Message) { Result = ToResult(ReadSessionResult(record, afterSequence, includeDoorStates: includeDoorStates)) };
 				case AgentCommands.OpenDoors:
 					return OpenDoorsResultOf(record, record.Message);
 				default:
@@ -423,13 +437,13 @@ namespace TopPos.Kiosk.AgentCommunication
 		// ─── pomoćno ───────────────────────────────────────────────────────────
 
 		// Zapis pre polja Kind (izdanja pre pomoći kuriru) dobija vrstu po početnoj komandi.
-		private static RemoteServiceResult? ReadSessionResult(AgentOperationRecord record, int? afterSequence, bool page = true)
+		private static RemoteServiceResult? ReadSessionResult(AgentOperationRecord record, int? afterSequence, bool page = true, bool includeDoorStates = false)
 		{
 			var full = record.Result is { ValueKind: JsonValueKind.Object } json ? json.Deserialize<RemoteServiceResult>(AgentJson.Options) : null;
 			if (full != null && string.IsNullOrEmpty(full.Kind)) {
 				full.Kind = RemoteServiceSession.KindOf(record.Command);
 			}
-			return full == null || !page ? full : RemoteServiceSession.Page(full, afterSequence);
+			return full == null || !page ? full : RemoteServiceSession.Page(full, afterSequence, includeDoorStates);
 		}
 
 		private static AgentCommandResult Completed(RemoteServiceResult? result, string message)
@@ -453,15 +467,22 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly WorkflowMachine _machine;
 		private readonly KioskOperationCoordinator _coordinator;
 		private readonly Func<IReadOnlyList<int>> _unavailableModules;
+		private readonly Func<DoorStatesSnapshot?>? _doorStates;
+		private readonly Action<int>? _invalidateDoorStatus;
 		private readonly Func<Task> _pauseDoorWatcher;
 		private readonly ILogger? _logger;
 		private readonly Lock _lock = new();
 		private (RemoteServiceSession Session, TaskCompletionSource<bool> Entered)? _pending;
 
 		/// <param name="showSession">OnEntry stanja <see cref="WorkflowState.RemoteService"/>: prikaz stranice sesije.</param>
+		/// <param name="doorStates">Snimak stanja vrata DoorWatcher-a (<see cref="GetDoorStates"/>).</param>
+		/// <param name="invalidateDoorStatus">DoorWatcher.InvalidateDoorStatus (<see cref="InvalidateDoorState"/>).</param>
 		public WorkflowRemoteServiceHost(WorkflowMachine machine, KioskOperationCoordinator coordinator, Func<IReadOnlyList<int>> unavailableModules,
-										 Func<Task> pauseDoorWatcher, ILogger? logger, Func<RemoteServiceSession, ValueTask>? showSession = null)
+										 Func<Task> pauseDoorWatcher, ILogger? logger, Func<RemoteServiceSession, ValueTask>? showSession = null,
+										 Func<DoorStatesSnapshot?>? doorStates = null, Action<int>? invalidateDoorStatus = null)
 		{
+			_doorStates = doorStates;
+			_invalidateDoorStatus = invalidateDoorStatus;
 			_machine = machine;
 			_coordinator = coordinator;
 			_unavailableModules = unavailableModules;
@@ -528,6 +549,10 @@ namespace TopPos.Kiosk.AgentCommunication
 			=> _ = _machine.FireGuardedAsync(() => _coordinator.IsActive(lease), WorkflowTrigger.RemoteServiceEnded);
 
 		public IReadOnlyList<int> GetUnavailableModules() => _unavailableModules();
+
+		public DoorStatesSnapshot? GetDoorStates() => _doorStates?.Invoke();
+
+		public void InvalidateDoorState(int doorNumber) => _invalidateDoorStatus?.Invoke(doorNumber);
 
 		public Task PauseDoorWatcherAsync() => _pauseDoorWatcher();
 	}
