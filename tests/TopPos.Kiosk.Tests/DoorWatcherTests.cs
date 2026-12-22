@@ -226,6 +226,30 @@ namespace TopPos.Kiosk.Tests
 			Assert.Null(run.Watcher.GetDoorStatesSnapshot()!.IsOpenByDoor[3]);
 		}
 
+		/// <summary>
+		/// Otvaranje iz servisne sesije poništava samo snimak: kad modul posle toga prestane da odgovara, i ta vrata stižu do
+		/// StatusUpdateHandler-a (servera) kao nepoznata. Poništeno prethodno stanje (InvalidateDoorStatus) bi ih izostavilo
+		/// (nepoznato = nepoznato).
+		/// </summary>
+		[Fact]
+		public async Task Snapshot_invalidation_keeps_reporting_door_when_module_goes_silent()
+		{
+			var unavailable = new[] { 0 };
+			var client = new FakeLockControllerClient(8, 24, unavailable);
+			await using var run = await WatcherRun.StartAsync(client, 24);
+
+			run.Watcher.InvalidateDoorStateSnapshot(3);
+			Assert.Null(run.Watcher.GetDoorStatesSnapshot()!.IsOpenByDoor[3]);
+			run.ReportedDoors.Clear();
+			unavailable[0] = 1;
+
+			var deadline = DateTime.UtcNow.AddSeconds(5);
+			while (!run.ReportedDoors.Contains(4) && DateTime.UtcNow < deadline)
+				await Task.Delay(10);
+			Assert.Contains(4, run.ReportedDoors);
+			Assert.Contains(3, run.ReportedDoors);
+		}
+
 		[Fact]
 		public async Task Snapshot_time_is_the_oldest_module_read_of_the_last_round()
 		{

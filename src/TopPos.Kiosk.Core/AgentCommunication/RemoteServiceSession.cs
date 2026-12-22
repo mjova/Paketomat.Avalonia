@@ -327,13 +327,17 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// </summary>
 		public async Task<bool> StartAsync()
 		{
-			_status?.SetOperation(SessionId, Kind);
-			int initialSequence;
-			lock (_lock) {
-				initialSequence = _lastVisibleSequence;    // upisi početnog stanja vrata
-			}
-			_status?.SetOperationSequence(SessionId, initialSequence);
 			bool saved = await SaveSessionAsync().ConfigureAwait(false);
+			// Operacija se objavljuje tek kad zapis postoji: Agent koji odmah pita GetCommandResult ne sme dobiti ResultNotFound,
+			// a redni broj početnog stanja se ne objavljuje ponovo.
+			if (saved) {
+				int initialSequence;
+				lock (_lock) {
+					initialSequence = _lastVisibleSequence;    // upisi početnog stanja vrata
+				}
+				_status?.SetOperation(SessionId, Kind);
+				_status?.SetOperationSequence(SessionId, initialSequence);
+			}
 			string baseline;
 			lock (_lock) {
 				baseline = _doorStatesBaselineAt is { } at

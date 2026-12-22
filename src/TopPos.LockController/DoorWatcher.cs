@@ -231,10 +231,7 @@ namespace TopPos.LockController
 		public void InvalidateDoorStatus(int doorNumber)
 		{
 			_logger?.LogDebug($"{nameof(InvalidateDoorStatus)}: status vrata {doorNumber} je od sada nepoznat.");
-			lock(_snapshotLock) {
-				if(_snapshotIsOpen.ContainsKey(doorNumber))
-					_snapshotIsOpen[doorNumber] = null;
-			}
+			InvalidateDoorStateSnapshot(doorNumber);
 
             if (_data!.PreviousDoorStatuses != null) {
 				DoorStatus? door = _data!.PreviousDoorStatuses.Find(d => d.DoorNumber == doorNumber);
@@ -246,6 +243,19 @@ namespace TopPos.LockController
 				}
 			}
 			/// else  ako nema liste ili vrata - onda ne treba ništa raditi
+		}
+
+		/// <summary>
+		/// Vrata su otvarana van DoorWatcher-a: u snimku (<see cref="GetDoorStatesSnapshot"/>) su nepoznata do sledećeg čitanja.
+		/// Ne dira prethodna stanja za <see cref="StatusUpdateHandler"/>: posle otvaranja iz servisne sesije razlika prema
+		/// poslednjem prijavljenom stanju (i „modul ne odgovara“ → nepoznato) mora stići do servera.
+		/// </summary>
+		public void InvalidateDoorStateSnapshot(int doorNumber)
+		{
+			lock(_snapshotLock) {
+				if(_snapshotIsOpen.ContainsKey(doorNumber))
+					_snapshotIsOpen[doorNumber] = null;
+			}
 		}
 
 		private async ValueTask<List<DoorStatus>?> GetNextModuleDoorStatuses(CancellationToken cancellationToken)

@@ -29,7 +29,10 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <summary>Stanje vrata iz poslednjeg kruga DoorWatcher-a (početak <see cref="RemoteServiceResult.DoorStates"/>); null = nema očitavanja.</summary>
 		DoorStatesSnapshot? GetDoorStates() => null;
 
-		/// <summary>Sesija je poslala komandu otvaranja: stanje tih vrata u DoorWatcher-u (i snimku za sledeću sesiju) je nepoznato.</summary>
+		/// <summary>
+		/// Sesija je poslala komandu otvaranja: stanje tih vrata u snimku DoorWatcher-a (početak sledeće sesije) je nepoznato.
+		/// Prethodno stanje za prijavu serveru se ne dira, pa razlika posle sesije (i „modul ne odgovara“) stiže do servera.
+		/// </summary>
 		void InvalidateDoorState(int doorNumber) { }
 
 		/// <summary>Čeka da se završi provera DoorWatcher-a koja je bila u toku.</summary>
@@ -476,7 +479,7 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <param name="showSession">OnEntry stanja <see cref="WorkflowState.RemoteService"/>: prikaz stranice sesije.</param>
 		/// <param name="doorStates">Snimak stanja vrata DoorWatcher-a (<see cref="GetDoorStates"/>).</param>
-		/// <param name="invalidateDoorStatus">DoorWatcher.InvalidateDoorStatus (<see cref="InvalidateDoorState"/>).</param>
+		/// <param name="invalidateDoorStatus">DoorWatcher.InvalidateDoorStateSnapshot (<see cref="InvalidateDoorState"/>).</param>
 		public WorkflowRemoteServiceHost(WorkflowMachine machine, KioskOperationCoordinator coordinator, Func<IReadOnlyList<int>> unavailableModules,
 										 Func<Task> pauseDoorWatcher, ILogger? logger, Func<RemoteServiceSession, ValueTask>? showSession = null,
 										 Func<DoorStatesSnapshot?>? doorStates = null, Action<int>? invalidateDoorStatus = null)

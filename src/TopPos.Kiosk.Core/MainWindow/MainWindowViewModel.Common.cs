@@ -980,7 +980,7 @@ namespace TopPos.Kiosk.ViewModels
 		public IRemoteServiceHost CreateRemoteServiceHost()
 			=> new WorkflowRemoteServiceHost(_workflowMachine, _coordinator, _doorWatcher.GetUnavailableModules, PauseDoorWatcherAsync, _logger,
 											 _remoteServiceActivator.GoToRemoteServicePage, _doorWatcher.GetDoorStatesSnapshot,
-											 _doorWatcher.InvalidateDoorStatus);
+											 _doorWatcher.InvalidateDoorStateSnapshot);
 
 		/// <summary>
 		/// Veza preuzimanja na zahtev Agenta sa workflow-om i serverom. Registruje OnEntry za
@@ -1166,9 +1166,16 @@ namespace TopPos.Kiosk.ViewModels
 			var doorNumber = _configuration.Locker.ServiceDoorNumber;
 			try {
 				await PauseDoorWatcherAsync().ConfigureAwait(false);    // poll koji je već krenuo se ne meša u otvaranje
-				var serviceDoorStatusCode = await _lockControllerClient.OpenDoorSingle(doorNumber,
+				DoorStatusCode? serviceDoorStatusCode;
+				try {
+					serviceDoorStatusCode = await _lockControllerClient.OpenDoorSingle(doorNumber,
 																						TimeSpan.FromMilliseconds(_configuration.General.DoorStatusResponseTimeout),
 																						CancellationToken.None).ConfigureAwait(false);
+				}
+				finally {
+					// Servisna sesija koja počne pre sledećeg čitanja ovog modula ne sme da preuzme staro „zatvorena".
+					_doorWatcher.InvalidateDoorStateSnapshot(doorNumber);
+				}
 				if (serviceDoorStatusCode?.IsOpen != true) {
 					await DisplayMessage(this["General.ServiceDoorOpeningFailed.Template"].Replace("{doorNumber}", doorNumber.ToString()),
 										MessageType.Error, _configuration.General.CourierMessageDisplayTimeInSeconds)

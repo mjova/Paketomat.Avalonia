@@ -502,6 +502,27 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(DoorOpenOutcomes.OpenConfirmed, Assert.Single(ReadSessionFile().Openings).Outcome);
 		}
 
+		/// <summary>
+		/// Agent koji na objavu operacije odmah pita GetCommandResult mora naći zapis sesije; bez upisa se operacija ne objavljuje.
+		/// </summary>
+		[Fact]
+		public async Task Start_publishes_operation_only_after_session_record_exists()
+		{
+			var journal = OpenJournal();
+			var session = Create(new FakeController(8), journal);
+			var recordAtPublish = new List<bool>();
+			using var subscription = _status.Subscribe(snapshot => {
+				if (snapshot.ActiveOperationId == __sessionId) {
+					recordAtPublish.Add(journal.TryGet(__sessionId, out _));
+				}
+			});
+
+			Assert.True(await session.StartAsync());
+
+			Assert.NotEmpty(recordAtPublish);
+			Assert.All(recordAtPublish, Assert.True);
+		}
+
 		[Fact]
 		public async Task Journal_that_cannot_write_means_NotStarted_and_no_controller_call()
 		{
@@ -509,6 +530,7 @@ namespace TopPos.Kiosk.Tests
 			var journal = new AgentOperationJournal("", logger: null, _time);
 			var session = Create(controller, journal);
 			Assert.False(await session.StartAsync());
+			Assert.Null(_status.Current.ActiveOperationId);
 			await session.SubmitPresenceCodeAsync(__code);
 
 			await OpenAndWait(session, [1, 2]);
