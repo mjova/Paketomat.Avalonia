@@ -533,7 +533,7 @@ namespace TopPos.Kiosk.Tests
 		[InlineData(false)]
 		public async Task Start_refused_by_workflow_stays_Busy_for_repeats(bool courier)
 		{
-			var k = await StartKiosk(wrapHost: host => new RefusingHost(host));
+			var k = await StartKiosk(wrapHost: host => new RefusingHost(host), serviceDoorNumber: 7);
 			var begin = courier ? k.Courier() : k.Begin();
 			// Ishod iz dnevnika pri svakoj promeni statusa (i u trenutku kad status objavi kraj operacije): nikad Completed.
 			var seen = new ConcurrentQueue<string>();
@@ -548,6 +548,12 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(AgentResultCodes.Busy, (await k.Send(k.Result(begin.RequestId))).ResultCode);
 			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.End(begin.RequestId))).ResultCode);
 			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
+			// Odbijen početak nije bio sesija: ni pravila pomoći kuriru (servisna vrata, oblik) ne važe, kao i za kraj.
+			var open = k.Open(begin.RequestId, [7]);
+			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(open)).ResultCode);
+			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.Open(begin.RequestId, [5, 6]))).ResultCode);
+			Assert.False(k.Journal.TryGet(open.RequestId, out _));
+			Assert.Empty(k.Controller.Opened);
 			Assert.Equal(S.Start, k.M.State);
 			Assert.NotEmpty(seen);
 			Assert.All(seen, code => Assert.Contains(code, new[] { AgentResultCodes.InProgress, AgentResultCodes.Busy }));

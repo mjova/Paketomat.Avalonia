@@ -324,8 +324,9 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 			if (Find(payload.SessionId) is not { } session) {
 				// Završena pomoć kuriru: pravila zahteva se proveravaju kao u živoj sesiji (CourierAssist.md: InvalidRequest i
-				// ServiceDoorNotAllowed i posle kraja).
+				// ServiceDoorNotAllowed i posle kraja). Odbijen početak (Busy, InternalError) nije bio sesija: NoServiceSession.
 				if (_journal.TryGet(payload.SessionId, out var ended) && ended.Command == AgentCommands.BeginCourierAssist
+					&& ended.ResultCode == AgentResultCodes.Completed
 					&& RemoteServiceSession.CourierAssistRejection(payload.DoorNumbers, payload.All, DoorOpenSources.Portal,
 																   _settings.ServiceDoorNumber) is { } rejection) {
 					_logger?.LogWarning($"{nameof(RemoteServiceManager)}: otvaranje {requestId} u završenoj pomoći kuriru {payload.SessionId} odbijeno: {rejection.Message}");
