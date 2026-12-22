@@ -22,7 +22,7 @@ namespace TopPos.E2E.Tests.Scenarios
 
 		/// <summary>
 		/// Prijava kodom na tastaturi; pre nje portal ne otvara. Vertikala 1 sa ekrana, pa sva vrata iz portala: svaka vrata
-		/// otključana tačno jednom po komandi, ishod OpenConfirmed. Kraj sa ekrana u dva dodira (prvi pokazuje otvorena vrata),
+		/// otključana tačno jednom po komandi, ishod OpenConfirmed. Kraj sa ekrana u dva dodira (prvi pokazuje poziv na potvrdu),
 		/// Start i slobodan kiosk; rezultat sesije ima sva otvaranja i nijedna vrata bez „zatvoreno".
 		/// </summary>
 		[SkippableFact]
@@ -54,11 +54,19 @@ namespace TopPos.E2E.Tests.Scenarios
 				Assert.All(opened.Openings, o => Assert.Equal((DoorOpenSources.Portal, DoorOpenOutcomes.OpenConfirmed), (o.Source, o.Outcome)));
 				AssertEachDoorUnlockedOnce(await kiosk.Locker.GetUnlocksAsync(unlockMark), Enumerable.Range(1, 48));
 
+				var closeMark = kiosk.Log.Mark();
 				await kiosk.Locker.CloseAllDoorsAsync();
+				// Praćenje vrata (DoorStates) mora da pročita zatvorena vrata pre dodira; inače poruka zavisi od toga da li je dodir
+				// brži od čitanja (v2 Windows E2E 22.12.2026). Spisak otvorenih vrata proverava Serial_LostOpenResponse_NotResent_GapBetweenDoors.
+				foreach (var door in new[] { 24, 48 }) {
+					await kiosk.WaitForLogLineAsync($"RemoteServiceSession {session}: vrata {door}: {DoorStateValues.Open} → {DoorStateValues.Closed}",
+													closeMark, TimeSpan.FromSeconds(30));
+				}
 				await kiosk.Ui.WaitForAsync("RemoteServicePage.End");
 				mark = kiosk.Log.Mark();
 				await kiosk.Ui.TapAsync("RemoteServicePage.End");
-				await kiosk.Ui.WaitForTextAsync("Vrata koja možda nisu zatvorena");
+				await kiosk.Ui.WaitForTextAsync("Dodirnite „Potvrdi kraj“ da završite sesiju.");
+				Assert.Equal("Dodirnite „Potvrdi kraj“ da završite sesiju.", await kiosk.Ui.GetTextAsync("RemoteServicePage.Notice"));
 				Assert.Empty(kiosk.Log.TransitionsAfter(mark));
 				await kiosk.Ui.TapAsync("RemoteServicePage.End");
 				await kiosk.WaitForStateAsync(WorkflowState.Start, mark, TimeSpan.FromSeconds(30));
