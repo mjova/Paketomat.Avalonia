@@ -16,13 +16,13 @@ oko 30 % manji paket od gzip-a, odluka 8.12.2026; druga putanja: `TOPPOS_XZ`), z
 paketomata `r:\TopPos\paketomat\paketomat-signing.key` (isti kao za v2; bez ključa izdanja nema). `openssl` nije
 potreban: potpisuje `tools/TopPos.Release` (.NET RSA, isti RSA-SHA256 PKCS#1 v1.5 kao `openssl dgst -sha256 -sign`).
 
-## Šta nastaje (`Installer\`, van git-a)
+## Šta nastaje (van git-a)
 
 | Fajl | Za |
 |---|---|
-| `yyyyMMdd_Paketomat_Setup_<ver>_windows.zip` | portal: `Paketomat_Setup_<ver>.exe` (InnoSetup) + `release-info.json` + `release-info.sig` |
-| `yyyyMMdd_Paketomat_Setup_<ver>_linux.zip` | portal: `toppos-kiosk_<ver>_amd64.deb` + `release-info.json` + `release-info.sig` |
-| `deb\toppos-kiosk_<ver>_amd64.deb` | ručna instalacija: `sudo apt-get install ./toppos-kiosk_<ver>_amd64.deb` |
+| `Installer\yyyyMMdd_Paketomat_Setup_<ver>_windows.zip` | portal: `Paketomat_Setup_<ver>.exe` (InnoSetup) + `release-info.json` + `release-info.sig` |
+| `yyyyMMdd_Paketomat_Setup_<ver>_linux.zip` | portal: `toppos-kiosk_<ver>_amd64.deb` + `release-info.json` + `release-info.sig`; zvanično izdanje ide u `-LinuxReleaseDir` (podrazumevano `..\Paketomat.ServiceAgent\installer\output\linux`, uz pakete Agenta; folder mora postojati, inače izdanje ne počinje), proba u `Installer\proba\` |
+| `Installer\deb\toppos-kiosk_<ver>_amd64.deb` | ručna instalacija: `sudo apt-get install ./toppos-kiosk_<ver>_amd64.deb` |
 
 Posle uspešnog izdanja skripta upisuje novu verziju u `deploy/paketomat.ver`, dodaje red u `deploy/release-history.txt`
 (datum, verzija, commit; prethodni red određuje spisak promena u manifestu) i pravi lokalni tag `v<ver>` (samo bez
@@ -77,7 +77,7 @@ podešavanje). Prelaz sa v2 (Migrator, `C:\LockerStation`, profil v4 u Windows A
 
 Već izdata verzija (u `release-history.txt`) se ne gradi ponovo: isti commit kasnije daje drugačije binarne fajlove
 (datum u `AssemblyVersion`), a uređaj sa tom verzijom bi drugi sadržaj odbio ili pogrešno prijavio. Paketi nastaju u
-privremenom folderu i u `Installer\` se objavljuju tek kad su svi provereni; neuspeh ne dira raniji komplet.
+privremenom folderu i objavljuju se tek kad su svi provereni; neuspeh ne dira raniji komplet.
 
 ## Otvoreno
 

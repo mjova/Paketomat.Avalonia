@@ -11,10 +11,13 @@
 ###   .\deploy\build-release.ps1 -Version 4.0.0-proba3-postinst -SkipWindows -ProbaKvar postinst   (proba Agenta: namerni
 ###                                 kvar u .deb - zavisnost, postinst ili sporo; nikad za flotu)
 ###
-### Rezultat (Installer\, van git-a):
-###   yyyyMMdd_Paketomat_Setup_<ver>_windows.zip  - setup.exe + release-info.json + release-info.sig (za portal)
-###   yyyyMMdd_Paketomat_Setup_<ver>_linux.zip    - toppos-kiosk_<ver>_amd64.deb + release-info.json + release-info.sig
-###   deb\toppos-kiosk_<ver>_amd64.deb            - za rucnu instalaciju (sudo apt-get install ./...)
+### Rezultat (van git-a):
+###   yyyyMMdd_Paketomat_Setup_<ver>_linux.zip    - toppos-kiosk_<ver>_amd64.deb + release-info.json + release-info.sig (za
+###                                                 portal); zvanicno izdanje u -LinuxReleaseDir (podrazumevano
+###                                                 ..\Paketomat.ServiceAgent\installer\output\linux, uz pakete Agenta),
+###                                                 proba u Installer\proba
+###   Installer\yyyyMMdd_Paketomat_Setup_<ver>_windows.zip  - setup.exe + release-info.json + release-info.sig (za portal)
+###   Installer\deb\toppos-kiosk_<ver>_amd64.deb  - za rucnu instalaciju (sudo apt-get install ./...)
 ###
 ### Verzija: deploy\paketomat.ver (X.Y.Z). Oznaka izdanja = tacno ta verzija (Linux: ime foldera izdanja, Windows i Linux:
 ### verzija u inventaru; server je poredi kao tekst). Posle uspesnog build-a: nova verzija u paketomat.ver, red u
@@ -36,6 +39,8 @@ param(
 	[string]$InnoSetupCompilerPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
 	# Git Bash (publish.sh); ne bash.exe iz System32, koji je WSL.
 	[string]$BashPath = "C:\Program Files\Git\bin\bash.exe",
+	# Zvanicni Linux ZIP (folder mora postojati); proba ide u Installer\proba.
+	[string]$LinuxReleaseDir,
 	[switch]$SkipWindows,
 	[switch]$SkipLinux,
 	# Proba Agenta (4c): Linux paket sa namernim kvarom - samo uz -Version sa "proba" i -SkipWindows.
@@ -47,6 +52,8 @@ $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $root
 if (-not $PublicKeyPath) { $PublicKeyPath = Join-Path $PSScriptRoot "paketomat-signing.pub" }
+if (-not $LinuxReleaseDir) { $LinuxReleaseDir = Join-Path $root "..\Paketomat.ServiceAgent\installer\output\linux" }
+$LinuxReleaseDir = [System.IO.Path]::GetFullPath($LinuxReleaseDir)
 $versionFile = Join-Path $PSScriptRoot "paketomat.ver"
 $historyFile = Join-Path $PSScriptRoot "release-history.txt"
 $outputDir = Join-Path $root "Installer"
@@ -86,6 +93,10 @@ if ($ProbaKvar -and -not ($probe -and $Version -like "*proba*" -and $SkipWindows
 if ($ProbaKvar) { Write-Host "PROBA: Linux paket sa namernim kvarom '$ProbaKvar' - samo za probnu masinu." -ForegroundColor Yellow }
 # Proba ide u poseban folder: ne sme da prepise zvanicne pakete (isti broj, isti datum).
 if ($probe) { $outputDir = Join-Path $outputDir "proba" }
+# Pre build-a: folder za zvanicni Linux ZIP se ne pravi sam (pogresna putanja ne sme tiho da napravi novi folder).
+if (-not $probe -and -not $SkipLinux -and -not (Test-Path $LinuxReleaseDir -PathType Container)) {
+	throw "Nema foldera za Linux paket: $LinuxReleaseDir (-LinuxReleaseDir)."
+}
 if (-not $probe) {
 	if (-not (Test-Path $versionFile)) {
 		throw "Nema $versionFile (van git-a, samo na masini za izdanja): upisati poslednju izdatu verziju (X.Y.Z) i vratiti release-history.txt."
@@ -154,7 +165,7 @@ try {
 		Release $debArguments
 		$deb = Join-Path $work "toppos-kiosk_${Version}_amd64.deb"
 		$publish += ,@($deb, (Join-Path $outputDir "deb"))
-		$publish += ,@((Package "linux" $deb "deb"), $outputDir)
+		$publish += ,@((Package "linux" $deb "deb"), $(if ($probe) { $outputDir } else { $LinuxReleaseDir }))
 	}
 
 	if (-not $SkipWindows) {
@@ -172,7 +183,7 @@ try {
 		$publish += ,@((Package "windows" (Join-Path $work "$setupName.exe") "exe"), $outputDir)
 	}
 
-	Step "Objava u $outputDir"
+	Step "Objava"
 	# Zvanicno izdanje ne prepisuje postojece fajlove (izdata verzija je nepromenljiva); proveri sve pre prvog premestanja.
 	if (-not $probe) {
 		foreach ($item in $publish) {
