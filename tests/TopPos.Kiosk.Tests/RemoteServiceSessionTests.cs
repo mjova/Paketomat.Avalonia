@@ -839,13 +839,13 @@ namespace TopPos.Kiosk.Tests
 		[InlineData(AgentCommands.BeginCourierAssist, RemoteServiceKinds.CourierAssist)]
 		public void Recovered_record_without_kind_gets_it_from_start_command(string command, string kind)
 		{
-			// Zapis izdanja pre polja Kind.
-			var stored = new RemoteServiceResult { SessionId = __sessionId, Phase = RemoteServicePhases.Active, LastSequence = 1 };
+			// Zapis izdanja pre polja Kind: JSON bez svojstva kind.
+			var stored = JsonDocument.Parse($$"""{"sessionId":"{{__sessionId}}","phase":"Active","lastSequence":1}""").RootElement.Clone();
 			var record = new AgentOperationRecord {
 				RequestId = __sessionId,
 				Command = command,
 				ResultCode = AgentResultCodes.InProgress,
-				Result = AgentJson.ToResult(stored),
+				Result = stored,
 				CreatedUtc = _time.Now,
 			};
 

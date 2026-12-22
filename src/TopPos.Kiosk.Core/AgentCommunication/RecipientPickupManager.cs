@@ -10,8 +10,11 @@ namespace TopPos.Kiosk.AgentCommunication
 	/// <summary>Veza preuzimanja na zahtev Agenta sa workflow-om (u aplikaciji <see cref="WorkflowRecipientPickupHost"/>).</summary>
 	public interface IRecipientPickupHost
 	{
-		/// <summary>Atomska rezervacija kiosk-a (<see cref="KioskLeaseMode.WorkflowSession"/>, uloga Client); null = zauzet.</summary>
-		KioskLease? TryReserve(string source);
+		/// <summary>
+		/// Atomska rezervacija kiosk-a (<see cref="KioskLeaseMode.WorkflowSession"/>, uloga Client); null = zauzet ili
+		/// <paramref name="admit"/> odbija (proverava se samo na slobodnom kiosku, pre postavljanja vlasnika).
+		/// </summary>
+		KioskLease? TryReserve(string source, Func<bool> admit);
 
 		/// <summary>Oslobađa rezervaciju koja nije počela.</summary>
 		void Release(KioskLease lease);
@@ -95,16 +98,20 @@ namespace TopPos.Kiosk.AgentCommunication
 				return rejection;
 			}
 			// Zauzetost pre operativnosti: servisna sesija i pomoć kuriru rezervišu kiosk i kad nije operativan, a suparnički
-			// početak dobija Busy (CourierAssist.md, „Istovremeni počeci"), ne razlog kvara.
-			var lease = _host.TryReserve($"Agent {AgentCommands.RecipientPickup} ({requestId})");
+			// početak dobija Busy (CourierAssist.md, „Istovremeni počeci"), ne razlog kvara. Operativnost se proverava u istoj
+			// atomskoj odluci, pre postavljanja vlasnika: odbijanje na slobodnom kiosku ne menja vlasnika (nadzor vrata radi dalje).
+			bool notOperational = false;
+			var lease = _host.TryReserve($"Agent {AgentCommands.RecipientPickup} ({requestId})", () => {
+				notOperational = _status.Current.Operational != true;
+				return !notOperational;
+			});
 			if (lease == null) {
+				if (notOperational) {
+					return new(AgentResultCodes.NotOperational, "Paketomat nije operativan.");
+				}
 				var status = _status.Current;
 				return KioskReadiness.Rejection(status)
 					?? new(AgentResultCodes.Busy, $"Kiosk je zauzet: {status.WorkflowState}, vlasnik {KioskReadiness.DescribeRole(status.Role)}.");
-			}
-			if (_status.Current.Operational != true) {
-				_host.Release(lease);
-				return new(AgentResultCodes.NotOperational, "Paketomat nije operativan.");
 			}
 			var operation = new RecipientPickupOperation(requestId, fingerprint, payload.PresenceCode, _journal, _status, _logger);
 			// Zapis je u memoriji dnevnika pre povratka (ponovljen zahtev ga nalazi); upis na disk ide van ove niti.
@@ -245,8 +252,9 @@ namespace TopPos.Kiosk.AgentCommunication
 			machine.OnTransitioned(OnTransitioned);
 		}
 
-		public KioskLease? TryReserve(string source)
-			=> _coordinator.TryBegin(_machine, KioskLeaseMode.WorkflowSession, WorkflowStatusRules.ResolveRole(WorkflowState.RecipientRemoteValidating), source);
+		public KioskLease? TryReserve(string source, Func<bool> admit)
+			=> _coordinator.TryBegin(_machine, KioskLeaseMode.WorkflowSession, WorkflowStatusRules.ResolveRole(WorkflowState.RecipientRemoteValidating), source,
+									 admit: admit);
 
 		public void Release(KioskLease lease) => _coordinator.ReleaseIfReserved(lease);
 

@@ -225,10 +225,14 @@ namespace TopPos.Kiosk.Tests
 		{
 			var k = await StartKiosk(lifecycle, operational);
 			var request = k.Pickup();
+			// Odbijanje ne sme da menja vlasnika: promena vlasnika pauzira nadzor vrata i prekida očitavanje modula (Codex 22.12.2026).
+			int ownerChanges = 0;
+			k.C.OwnerChanged += () => Interlocked.Increment(ref ownerChanges);
 
 			Assert.Equal(expected, (await k.Send(request)).ResultCode);
 			Assert.Equal(S.Start, k.M.State);
 			Assert.Null(k.C.Owner);
+			Assert.Equal(0, ownerChanges);
 			Assert.Equal(AgentResultCodes.ResultNotFound, (await k.Result(request.RequestId)).ResultCode);
 		}
 

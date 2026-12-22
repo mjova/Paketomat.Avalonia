@@ -106,6 +106,9 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly DateTimeOffset _startedAt;
 		private string _phase = RemoteServicePhases.AwaitingTechnician;
 		private string? _endMode;
+		// Ishod završnog zapisa kad nije Completed (početak koji workflow nije prihvatio, AbortStartAsync).
+		private (string ResultCode, string Message)? _endOutcome;
+		private bool _endSaved;
 		private DateTimeOffset? _authenticatedAt;
 		private DateTimeOffset? _endedAt;
 		private int _failedAuthAttempts;
@@ -418,7 +421,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		}
 
 		// Pomoć kuriru: operater iz portala otvara jedna po jedna vrata; ekran nema dugmad za otvaranje.
-		private static string? CourierAssistRejection(IReadOnlyList<int>? doorNumbers, bool all, string source)
+		/// <summary>Oblik otvaranja koji pomoć kuriru ne dozvoljava (<see cref="AgentResultCodes.InvalidRequest"/>); <c>null</c> = dozvoljen.</summary>
+		internal static string? CourierAssistRejection(IReadOnlyList<int>? doorNumbers, bool all, string source)
 		{
 			if (source != DoorOpenSources.Portal) {
 				return $"U pomoći kuriru vrata se otvaraju samo iz portala (izvor {source}).";
@@ -458,6 +462,19 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary><see cref="AgentCommands.EndRemoteService"/>: pre prijave servisera sesija se završava kao <see cref="RemoteServiceEndModes.PortalCancelled"/>.</summary>
 		public Task<(string ResultCode, RemoteServiceResult? Result)> EndFromPortalAsync() => EndAsync(RemoteServiceEndModes.PortalConfirmed);
+
+		/// <summary>
+		/// Početak koji workflow nije prihvatio: sesija se završava kao <see cref="RemoteServiceEndModes.PortalCancelled"/>, a
+		/// jedini završni zapis nosi <paramref name="resultCode"/> (ponovljen početak i GetCommandResult dobijaju isto odbijanje,
+		/// nikad prolazno Completed). Kraj se objavljuje posle upisa. Vraća da li je završni zapis upisan na disk.
+		/// </summary>
+		public async Task<bool> AbortStartAsync(string resultCode, string message)
+		{
+			await EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: (resultCode, message)).ConfigureAwait(false);
+			lock (_lock) {
+				return _endSaved;
+			}
+		}
 
 		/// <summary>Proverava rok prijave i rok neaktivnosti (ne teče dok otvaranje traje); po isteku završava sesiju.</summary>
 		public async Task CheckDeadlinesAsync()
@@ -502,7 +519,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// Kraj sesije. Dok otvaranje traje → <see cref="AgentResultCodes.Busy"/>. Prvi zahtev određuje način kraja; svi zahtevi
 		/// dobijaju isti rezultat, posle upisa kraja.
 		/// </summary>
-		private async Task<(string ResultCode, RemoteServiceResult? Result)> EndAsync(string requestedMode, int? expectedOpeningVersion = null)
+		private async Task<(string ResultCode, RemoteServiceResult? Result)> EndAsync(string requestedMode, int? expectedOpeningVersion = null,
+																						(string ResultCode, string Message)? outcome = null)
 		{
 			TaskCompletionSource<RemoteServiceResult> ended;
 			string mode = requestedMode;
@@ -526,6 +544,7 @@ namespace TopPos.Kiosk.AgentCommunication
 					// Pre prijave ništa nije otvarano, pa se stanje vrata ne čita.
 					readDoors = _phase == RemoteServicePhases.Active;
 					_endMode = mode;
+					_endOutcome = outcome;
 					_ended = new TaskCompletionSource<RemoteServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
 					ended = _ended;
 					_deadlineTimer?.Dispose();
@@ -563,7 +582,11 @@ namespace TopPos.Kiosk.AgentCommunication
 				_lastVisibleSequence = _sequence;
 				result = Page(BuildFullResult(), afterSequence: null);
 			}
-			if (!await SaveSessionAsync().ConfigureAwait(false)) {
+			bool saved = await SaveSessionAsync().ConfigureAwait(false);
+			lock (_lock) {
+				_endSaved = saved;
+			}
+			if (!saved) {
 				_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj sesije nije upisan u dnevnik; posle restarta bi bio zaključen kao {RemoteServiceEndModes.ProcessRestart}.");
 			}
 			_status?.SetOperationSequence(SessionId, result.LastSequence);
@@ -794,8 +817,8 @@ namespace TopPos.Kiosk.AgentCommunication
 						RequestId = SessionId,
 						Command = StartCommandOf(Kind),
 						Fingerprint = _options.Fingerprint,
-						ResultCode = ended ? AgentResultCodes.Completed : AgentResultCodes.InProgress,
-						Message = ended ? $"{Describe(Kind)} je završena ({_endMode})." : null,
+						ResultCode = !ended ? AgentResultCodes.InProgress : _endOutcome?.ResultCode ?? AgentResultCodes.Completed,
+						Message = !ended ? null : _endOutcome?.Message ?? $"{Describe(Kind)} je završena ({_endMode}).",
 						Result = AgentJson.ToResult(BuildFullResult(includePending: true)),
 						CreatedUtc = _startedAt,
 					};

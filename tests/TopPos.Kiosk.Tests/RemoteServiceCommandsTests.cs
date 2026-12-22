@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -383,29 +384,54 @@ namespace TopPos.Kiosk.Tests
 		[InlineData(false)]
 		public async Task Service_session_and_courier_assist_compete_for_the_kiosk_first_one_wins(bool courierFirst)
 		{
-			var k = await StartKiosk();
+			var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var k = await StartKiosk(wrapHost: host => new GatedHost(host, held, gate.Task));
 			var first = courierFirst ? k.Courier() : k.Begin();
 			var second = courierFirst ? k.Begin() : k.Courier();
 
-			// Oba zahteva ulaze u dispatcher pre nego što prvi završi ulazak u workflow.
+			// Prvi zahtev se drži pred ulaskom u workflow (rezervacija je njegova) dok drugi ne dobije odgovor.
 			var firstResult = k.Dispatcher.Dispatch(first, __peer)!;
+			await held.Task.WaitAsync(__wait);
 			var secondResult = k.Dispatcher.Dispatch(second, __peer)!;
+			Assert.Equal(AgentResultCodes.Busy, secondResult.Pending is { } pending ? (await pending.WaitAsync(__wait)).ResultCode : secondResult.ResultCode);
+			Assert.False(firstResult.Pending!.IsCompleted);
+			gate.SetResult();
 
 			Assert.Equal(AgentResultCodes.Completed, (await firstResult.Pending!.WaitAsync(__wait)).ResultCode);
-			Assert.Equal(AgentResultCodes.Busy, secondResult.Pending is { } pending ? (await pending.WaitAsync(__wait)).ResultCode : secondResult.ResultCode);
 			Assert.Equal(first.RequestId, k.Manager.Current!.SessionId);
 			Assert.Equal(courierFirst, k.Manager.Current.IsCourierAssist);
 		}
 
-		/// <summary>Host koji ne uvodi sesiju u workflow (kiosk je u međuvremenu zauzet): rezervacija se oslobađa.</summary>
-		private sealed class RefusingHost(IRemoteServiceHost inner) : IRemoteServiceHost
+		/// <summary>
+		/// Host koji ne uvodi sesiju u workflow (kiosk je u međuvremenu zauzet): rezervacija se oslobađa.
+		/// <paramref name="beforeRefusal"/>: zove se pre odbijanja (npr. kvar dnevnika).
+		/// </summary>
+		private sealed class RefusingHost(IRemoteServiceHost inner, Action? beforeRefusal = null) : IRemoteServiceHost
 		{
 			public KioskLease? TryReserve(string source) => inner.TryReserve(source);
 			public void Release(KioskLease lease) => inner.Release(lease);
 			public Task<bool> StartAsync(KioskLease lease, RemoteServiceSession session)
 			{
+				beforeRefusal?.Invoke();
 				inner.Release(lease);
 				return Task.FromResult(false);
+			}
+			public void End(KioskLease lease) => inner.End(lease);
+			public IReadOnlyList<int> GetUnavailableModules() => inner.GetUnavailableModules();
+			public Task PauseDoorWatcherAsync() => inner.PauseDoorWatcherAsync();
+		}
+
+		/// <summary>Host koji ulazak u workflow drži dok se <paramref name="gate"/> ne završi; <paramref name="held"/> javlja da čeka.</summary>
+		private sealed class GatedHost(IRemoteServiceHost inner, TaskCompletionSource held, Task gate) : IRemoteServiceHost
+		{
+			public KioskLease? TryReserve(string source) => inner.TryReserve(source);
+			public void Release(KioskLease lease) => inner.Release(lease);
+			public async Task<bool> StartAsync(KioskLease lease, RemoteServiceSession session)
+			{
+				held.TrySetResult();
+				await gate.ConfigureAwait(false);
+				return await inner.StartAsync(lease, session).ConfigureAwait(false);
 			}
 			public void End(KioskLease lease) => inner.End(lease);
 			public IReadOnlyList<int> GetUnavailableModules() => inner.GetUnavailableModules();
@@ -423,11 +449,42 @@ namespace TopPos.Kiosk.Tests
 		{
 			var k = await StartKiosk(wrapHost: host => new RefusingHost(host));
 			var begin = courier ? k.Courier() : k.Begin();
+			// Ishod iz dnevnika pri svakoj promeni statusa (i u trenutku kad status objavi kraj operacije): nikad Completed.
+			var seen = new ConcurrentQueue<string>();
+			using var subscription = k.Status.Subscribe(_ => {
+				if (k.Journal.TryGet(begin.RequestId, out var record)) {
+					seen.Enqueue(record.ResultCode);
+				}
+			});
 
 			Assert.Equal(AgentResultCodes.Busy, (await k.Send(begin)).ResultCode);
 			Assert.Equal(AgentResultCodes.Busy, (await k.Send(begin)).ResultCode);
 			Assert.Equal(AgentResultCodes.Busy, (await k.Send(k.Result(begin.RequestId))).ResultCode);
 			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.End(begin.RequestId))).ResultCode);
+			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
+			Assert.Equal(S.Start, k.M.State);
+			Assert.NotEmpty(seen);
+			Assert.All(seen, code => Assert.Contains(code, new[] { AgentResultCodes.InProgress, AgentResultCodes.Busy }));
+
+			// Posle restarta dnevnik vraća isto odbijanje.
+			var reloaded = new AgentOperationJournal(JournalFolder, logger: null, k.Time);
+			reloaded.Initialize(RemoteServiceManager.Recoverers);
+			Assert.True(reloaded.TryGet(begin.RequestId, out var stored));
+			Assert.Equal(AgentResultCodes.Busy, stored.ResultCode);
+		}
+
+		/// <summary>Odbijen početak čiji kraj nije upisan na disk: InternalError kao kad dnevnik nije dostupan na početku.</summary>
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public async Task Refused_start_whose_end_is_not_written_is_InternalError(bool courier)
+		{
+			var k = await StartKiosk(wrapHost: host => new RefusingHost(host, beforeRefusal: () => Directory.Delete(JournalFolder, recursive: true)));
+			var begin = courier ? k.Courier() : k.Begin();
+
+			Assert.Equal(AgentResultCodes.InternalError, (await k.Send(begin)).ResultCode);
+			Assert.Equal(AgentResultCodes.InternalError, (await k.Send(begin)).ResultCode);
+			Assert.Equal(AgentResultCodes.InternalError, (await k.Send(k.Result(begin.RequestId))).ResultCode);
 			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
 			Assert.Equal(S.Start, k.M.State);
 		}
@@ -478,10 +535,10 @@ namespace TopPos.Kiosk.Tests
 		public async Task Stored_session_without_kind_gets_it_from_its_start_command(string command, string kind)
 		{
 			var k = await StartKiosk();
-			// Zapis izdanja pre polja Kind.
-			var stored = new RemoteServiceResult { SessionId = "stara", Phase = RemoteServicePhases.Ended, EndMode = RemoteServiceEndModes.PortalConfirmed, LastSequence = 1 };
+			// Zapis izdanja pre polja Kind: JSON bez svojstva kind.
+			var stored = JsonDocument.Parse("""{"sessionId":"stara","phase":"Ended","endMode":"PortalConfirmed","lastSequence":1}""").RootElement.Clone();
 			Assert.True(await k.Journal.SaveAsync(new AgentOperationRecord {
-				RequestId = "stara", Command = command, ResultCode = AgentResultCodes.Completed, Result = AgentJson.ToResult(stored), CreatedUtc = k.Time.Now,
+				RequestId = "stara", Command = command, ResultCode = AgentResultCodes.Completed, Result = stored, CreatedUtc = k.Time.Now,
 			}));
 
 			Assert.Equal(kind, Read<RemoteServiceResult>(await k.Send(k.Result("stara"))).Kind);
@@ -502,6 +559,32 @@ namespace TopPos.Kiosk.Tests
 			await k.Manager.Current!.SubmitPresenceCodeAsync(__code);
 			Assert.Equal(AgentResultCodes.InvalidDoor, (await k.Send(k.Open(begin.RequestId, [17]))).ResultCode);
 			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(begin.RequestId, [1], all: true))).ResultCode);
+			Assert.Empty(k.Controller.Opened);
+		}
+
+		/// <summary>
+		/// Završena pomoć kuriru: nedozvoljen oblik otvaranja je i dalje InvalidRequest (CourierAssist.md), ispravan
+		/// NoServiceSession; posle servisne sesije oblik se ne proverava (Codex 22.12.2026).
+		/// </summary>
+		[Fact]
+		public async Task OpenDoors_after_courier_assist_ended_still_checks_the_request_shape()
+		{
+			var k = await StartKiosk();
+			var courier = k.Courier();
+			await k.Send(courier);
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.End(courier.RequestId))).ResultCode);
+			await WaitUntilAsync(() => k.Manager.Current == null && k.C.Owner == null);
+
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [5, 5]))).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [5, 6]))).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [5], all: true))).ResultCode);
+			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.Open(courier.RequestId, [5]))).ResultCode);
+
+			var service = k.Begin();
+			await k.Send(service);
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.End(service.RequestId))).ResultCode);
+			await WaitUntilAsync(() => k.Manager.Current == null && k.C.Owner == null);
+			Assert.Equal(AgentResultCodes.NoServiceSession, (await k.Send(k.Open(service.RequestId, [5, 5]))).ResultCode);
 			Assert.Empty(k.Controller.Opened);
 		}
 

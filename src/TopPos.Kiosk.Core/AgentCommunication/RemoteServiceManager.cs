@@ -251,13 +251,17 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 			if (!await _host.StartAsync(lease, session).ConfigureAwait(false)) {
 				_logger?.LogWarning($"{nameof(RemoteServiceManager)}: sesija {session.SessionId} nije ušla u workflow; završava se kao {RemoteServiceEndModes.PortalCancelled}.");
-				await session.EndFromPortalAsync().ConfigureAwait(false);
-				var busy = new AgentCommandResult(AgentResultCodes.Busy, $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.");
-				// Ponovljen početak i GetCommandResult moraju da dobiju isto odbijanje, ne „već je počela" (zapis kraja je Completed).
-				if (_journal.TryGet(session.SessionId, out var ended)) {
-					await _journal.SaveAsync(ended with { ResultCode = busy.ResultCode, Message = busy.Message }).ConfigureAwait(false);
+				// Jedini završni zapis nosi Busy: ponovljen početak i GetCommandResult dobijaju isto odbijanje, ne „već je počela".
+				var busyMessage = $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.";
+				if (await session.AbortStartAsync(AgentResultCodes.Busy, busyMessage).ConfigureAwait(false)) {
+					return new(AgentResultCodes.Busy, busyMessage);
 				}
-				return busy;
+				// Kraj nije upisan na disk: isti ishod kao kad dnevnik nije dostupan na početku (memorija dnevnika ga čuva do restarta).
+				var failedMessage = $"Dnevnik operacija nije dostupan; {Lower(session.Kind)} nije počela.";
+				if (_journal.TryGet(session.SessionId, out var ended)) {
+					await _journal.SaveAsync(ended with { ResultCode = AgentResultCodes.InternalError, Message = failedMessage }).ConfigureAwait(false);
+				}
+				return new(AgentResultCodes.InternalError, failedMessage);
 			}
 			var result = session.GetResult();
 			var notes = new List<string>();
@@ -298,6 +302,12 @@ namespace TopPos.Kiosk.AgentCommunication
 				return new(AgentResultCodes.ShuttingDown, "Kiosk se gasi.");
 			}
 			if (Find(payload.SessionId) is not { } session) {
+				// Završena pomoć kuriru: oblik zahteva se proverava kao u živoj sesiji (CourierAssist.md: InvalidRequest i posle kraja).
+				if (_journal.TryGet(payload.SessionId, out var ended) && ended.Command == AgentCommands.BeginCourierAssist
+					&& RemoteServiceSession.CourierAssistRejection(payload.DoorNumbers, payload.All, DoorOpenSources.Portal) is { } rejection) {
+					_logger?.LogWarning($"{nameof(RemoteServiceManager)}: otvaranje {requestId} u završenoj pomoći kuriru {payload.SessionId} odbijeno: {rejection}");
+					return new(AgentResultCodes.InvalidRequest, rejection);
+				}
 				return new(AgentResultCodes.NoServiceSession, "Servisna sesija ne postoji ili je završena.");
 			}
 			var start = session.StartOpenDoorsAsync(payload.DoorNumbers, payload.All, DoorOpenSources.Portal, requestId, fingerprint);

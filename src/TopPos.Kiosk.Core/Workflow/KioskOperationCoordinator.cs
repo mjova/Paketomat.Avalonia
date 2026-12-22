@@ -109,11 +109,14 @@ namespace TopPos.Kiosk.Workflow
 		/// Atomski prijem nove operacije: mašina u Start-u, ne radi, red prazan, kiosk bez vlasnika i nije u gašenju.
 		/// Odmah prihvatanje (rezervacija u fazi Reserved) ili odbijanje (null), bez čekanja i bez reda.
 		/// <paramref name="alsoBeforeFirstStart"/>: i u Idle (<see cref="WorkflowMachine.TryReserveWhenIdle"/>).
+		/// <paramref name="admit"/>: dodatni uslov prijema, proverava se tek kad je kiosk slobodan, pod istim lock-om, pre
+		/// postavljanja vlasnika (odbijanje ne menja vlasnika, pa ne pauzira nadzor vrata). Mora biti kratak, bez poziva mašine i UI-ja.
 		/// </summary>
-		public KioskLease? TryBegin(WorkflowMachine machine, KioskLeaseMode mode, string role, string source, bool alsoBeforeFirstStart = false)
+		public KioskLease? TryBegin(WorkflowMachine machine, KioskLeaseMode mode, string role, string source, bool alsoBeforeFirstStart = false,
+									Func<bool>? admit = null)
 		{
 			KioskLease? lease = null;
-			if (!machine.TryReserveWhenIdle(() => (lease = TryReserve(mode, role, source)) != null, alsoBeforeFirstStart)) {
+			if (!machine.TryReserveWhenIdle(() => (lease = TryReserve(mode, role, source, admit)) != null, alsoBeforeFirstStart)) {
 				_logger?.LogInformation("Koordinator: {Source} odbijen — kiosk je zauzet ili nije spreman (vlasnik {Owner}, stanje {State}).",
 										source, Owner?.ToString() ?? "nema", machine.State);
 				return null;
@@ -123,10 +126,13 @@ namespace TopPos.Kiosk.Workflow
 		}
 
 		// Poziva se pod _fireGate (WorkflowMachine.TryReserveWhenIdle): kratko, bez poziva mašine i UI-ja.
-		private KioskLease? TryReserve(KioskLeaseMode mode, string role, string source)
+		private KioskLease? TryReserve(KioskLeaseMode mode, string role, string source, Func<bool>? admit)
 		{
 			lock (_lock) {
 				if (_closed || _owner != null) {
+					return null;
+				}
+				if (admit != null && !admit()) {
 					return null;
 				}
 				var lease = new KioskLease(++_lastId, mode, role, source);
