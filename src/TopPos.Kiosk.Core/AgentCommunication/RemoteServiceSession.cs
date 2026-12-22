@@ -455,10 +455,13 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <summary>
 		/// Serviser je na ekranu potvrdio da je zatvorio sva vrata. Sa <paramref name="openingVersion"/> iz
 		/// <see cref="DoorsPossiblyOpen(out int)"/> kraj počinje samo ako od prikazanog spiska nije počelo novo otvaranje (npr.
-		/// iz portala); inače <see cref="EndPromptOutdated"/>.
+		/// iz portala); inače <see cref="EndPromptOutdated"/>. Pomoć kuriru nema kraj sa ekrana (izmena zahteva 22.12.2026: samo
+		/// portal ili istek roka) → <see cref="AgentResultCodes.InvalidRequest"/>, sesija se ne menja.
 		/// </summary>
 		public Task<(string ResultCode, RemoteServiceResult? Result)> EndFromScreenAsync(int? openingVersion = null)
-			=> EndAsync(RemoteServiceEndModes.ScreenConfirmed, openingVersion);
+			=> IsCourierAssist
+				? Task.FromResult<(string, RemoteServiceResult?)>((AgentResultCodes.InvalidRequest, null))
+				: EndAsync(RemoteServiceEndModes.ScreenConfirmed, openingVersion);
 
 		/// <summary><see cref="AgentCommands.EndRemoteService"/>: pre prijave servisera sesija se završava kao <see cref="RemoteServiceEndModes.PortalCancelled"/>.</summary>
 		public Task<(string ResultCode, RemoteServiceResult? Result)> EndFromPortalAsync() => EndAsync(RemoteServiceEndModes.PortalConfirmed);

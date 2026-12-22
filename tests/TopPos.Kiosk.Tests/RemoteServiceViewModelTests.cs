@@ -239,11 +239,10 @@ namespace TopPos.Kiosk.Tests
 			Assert.True(vm.IsCourierActive);
 			Assert.False(vm.IsActive);        // nema rasporeda ni dugmadi za otvaranje
 			Assert.False(vm.CanOpen);
-			Assert.True(vm.CanEnd);
+			Assert.False(vm.CanEnd);         // ni kraja na ekranu (izmena zahteva 22.12.2026)
 			Assert.Empty(vm.Boxes);
 			Assert.Equal("Operater je preuzeo kontrolu", vm.CourierTitle);
 			Assert.Equal("Paketomat 112", vm.CourierLockerText);
-			Assert.Equal("Završio sam", vm.EndButtonText);
 			Assert.Null(vm.LastOpeningText);
 			Assert.Contains("2", vm.ModuleErrorText);       // modul nedostupan pri početku
 			Assert.Equal(RemoteServicePhases.Active, session.Phase);
@@ -270,24 +269,28 @@ namespace TopPos.Kiosk.Tests
 			Assert.Contains("1", vm.ModuleErrorText);
 		}
 
+		/// <summary>Izmena zahteva 22.12.2026: kurir ne završava sesiju na ekranu; kraj je iz portala ili istekom roka.</summary>
 		[Fact]
-		public async Task Courier_assist_ends_with_two_taps_on_I_am_done()
+		public async Task Courier_assist_has_no_end_on_screen_and_ends_from_portal()
 		{
 			var (vm, session) = await Start(kind: RemoteServiceKinds.CourierAssist);
 			await vm.Keypad.HandleCodeConfirmed!(__code);
 			await (await session.StartOpenDoorsAsync([5], false, DoorOpenSources.Portal, "r1")).Completion!;
-			await WaitUntilAsync(() => vm.CanEnd);
-
-			vm.EndCommand.Execute(null);
-			await WaitUntilAsync(() => vm.EndButtonText == "Potvrdi kraj");
-			Assert.Contains("5", vm.NoticeText);
-			Assert.False(session.IsEnding);
-
-			vm.EndCommand.Execute(null);
-			await WaitUntilAsync(() => session.Phase == RemoteServicePhases.Ended);
-			Assert.Equal(RemoteServiceEndModes.ScreenConfirmed, session.GetResult().EndMode);
-			Assert.True(vm.IsCourierActive);      // ekran pomoći kuriru ostaje do povratka na Start
+			await WaitUntilAsync(() => vm.LastOpeningText != null);
+			Assert.True(vm.IsCourierActive);
 			Assert.False(vm.CanEnd);
+
+			vm.EndCommand.Execute(null);
+			vm.EndCommand.Execute(null);
+			Assert.Null(vm.NoticeText);
+			Assert.Equal(RemoteServicePhases.Active, session.Phase);
+			Assert.False(session.IsEnding);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await session.EndFromScreenAsync()).ResultCode);
+			Assert.Equal(RemoteServicePhases.Active, session.Phase);
+
+			await session.EndFromPortalAsync();
+			Assert.Equal(RemoteServiceEndModes.PortalConfirmed, session.GetResult().EndMode);
+			Assert.True(vm.IsCourierActive);      // ekran pomoći kuriru ostaje do povratka na Start
 		}
 
 		[Fact]

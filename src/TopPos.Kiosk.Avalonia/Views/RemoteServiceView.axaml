@@ -76,20 +76,9 @@
 			</Viewbox>
 		</Grid>
 
-		<!-- Pomoć kuriru, kurir je prijavljen: vrata otvara operater iz portala; ekran samo javlja ishod i nudi kraj -->
+		<!-- Pomoć kuriru, kurir je prijavljen: vrata otvara operater iz portala; ekran samo javlja ishod. Kraja na ekranu nema
+			 (izmena zahteva 22.12.2026): završava portal ili istek roka. -->
 		<DockPanel IsVisible="{Binding IsCourierActive}" LastChildFill="True">
-			<Border DockPanel.Dock="Bottom" Background="#E6EAF0" Padding="16,10">
-				<Grid ColumnDefinitions="*,Auto">
-					<TextBlock Grid.Column="0" Text="{Binding NoticeText}" FontSize="20" FontWeight="Bold" Foreground="#1B2733"
-							   TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0"
-							   AutomationProperties.AutomationId="RemoteServicePage.Courier.Notice"/>
-					<Button Grid.Column="1" Classes="animated"
-							Content="{Binding EndButtonText}"
-							IsEnabled="{Binding CanEnd}"
-							AutomationProperties.AutomationId="RemoteServicePage.Courier.End"
-							Command="{Binding EndCommand}"/>
-				</Grid>
-			</Border>
 			<Border Classes="info" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="32" Margin="32" MaxWidth="1000">
 				<StackPanel Spacing="12">
 					<TextBlock Classes="title" Text="{Binding CourierTitle}" AutomationProperties.AutomationId="RemoteServicePage.Courier.Title"/>

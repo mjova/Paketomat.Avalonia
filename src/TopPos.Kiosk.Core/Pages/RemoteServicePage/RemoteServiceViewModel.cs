@@ -13,7 +13,8 @@ namespace TopPos.Kiosk.ViewModels
 	///
 	/// Pomoć kuriru (<see cref="RemoteServiceSession.IsCourierAssist"/>) je ista stranica sa drugim prikazom: prijava kurira
 	/// kodom od <see cref="CourierAssistLimits.PresenceCodeLength"/> cifara, zatim samo „Operater je preuzeo kontrolu", ishod
-	/// poslednjeg otvaranja iz portala, kvar modula i „Završio sam" u dva dodira — bez rasporeda i dugmadi za otvaranje.
+	/// poslednjeg otvaranja iz portala, kvar modula i odbrojavanje roka — bez rasporeda, dugmadi za otvaranje i kraja (kraj je
+	/// iz portala ili istekom roka; izmena zahteva 22.12.2026).
 	///
 	/// Stanje se čita iz sesije pri svakoj njenoj promeni i jednom u sekundi (odbrojavanje). Promene sesije stižu sa
 	/// pool niti, a svojstva se menjaju i odatle (v4: PropertyChanged ide na UI nit kroz UiThread); kolekcije se prave jednom, pri
@@ -142,14 +143,14 @@ namespace TopPos.Kiosk.ViewModels
 		}
 
 		private bool _isCourierActive;
-		/// <summary>Kurir je prijavljen: poruke i „Završio sam", bez rasporeda.</summary>
+		/// <summary>Kurir je prijavljen: samo poruke, bez rasporeda i dugmeta za kraj.</summary>
 		public bool IsCourierActive {
 			get => _isCourierActive;
 			private set => SetProperty(ref _isCourierActive, value);
 		}
 
 		private bool _canEnd;
-		/// <summary>Dugme kraja radi dok nijedno otvaranje ne teče i sesija se ne završava.</summary>
+		/// <summary>Dugme kraja (samo servisna sesija) radi dok nijedno otvaranje ne teče i sesija se ne završava.</summary>
 		public bool CanEnd {
 			get => _canEnd;
 			private set => SetProperty(ref _canEnd, value);
@@ -317,7 +318,7 @@ namespace TopPos.Kiosk.ViewModels
 				this.IsActive = active && !session.IsCourierAssist;
 				this.IsCourierActive = courierActive;
 				this.CanOpen = phase == RemoteServicePhases.Active && !ending && !opening && !session.IsCourierAssist;
-				this.CanEnd = phase == RemoteServicePhases.Active && !ending && !opening;
+				this.CanEnd = phase == RemoteServicePhases.Active && !ending && !opening && !session.IsCourierAssist;
 				this.AttemptsText = this["RemoteServicePage.AttemptsLeft"].Replace("%s", $"{session.RemainingAuthAttempts}");
 				this.CountdownText = ending ? null
 					: phase == RemoteServicePhases.AwaitingTechnician
@@ -330,8 +331,7 @@ namespace TopPos.Kiosk.ViewModels
 				var failedModules = session.FailedModules;
 				this.ModuleErrorText = failedModules.Count == 0 ? null
 					: this["RemoteServicePage.ModuleError"].Replace("%s", string.Join(", ", failedModules));
-				this.EndButtonText = _endConfirmPending ? this["RemoteServicePage.EndConfirm"]
-									: this[session.IsCourierAssist ? "RemoteServicePage.Courier.End" : "RemoteServicePage.End"];
+				this.EndButtonText = this[_endConfirmPending ? "RemoteServicePage.EndConfirm" : "RemoteServicePage.End"];
 				var lastOpening = session.IsCourierAssist ? session.LastOpening : null;
 				this.LastOpeningFailed = lastOpening is { Outcome: not DoorOpenOutcomes.OpenConfirmed };
 				this.LastOpeningText = lastOpening == null ? null : LastOpeningTextOf(lastOpening);
@@ -402,7 +402,8 @@ namespace TopPos.Kiosk.ViewModels
 		private async Task EndAsync()
 		{
 			var session = _session;
-			if (session == null) {
+			// Pomoć kuriru nema kraj na ekranu (portal ili istek roka).
+			if (session == null || session.IsCourierAssist) {
 				return;
 			}
 			session.Touch();

@@ -330,13 +330,14 @@ namespace TopPos.E2E.Tests.Scenarios
 		/// <summary>
 		/// Pomoć kuriru (BeginCourierAssist): prijava kodom od 6 cifara na tastaturi; ekran bez rasporeda i dugmadi za
 		/// otvaranje. Portal sme samo jedna vrata: sva vrata i više vrata se odbijaju bez otključavanja, a jedna vrata se otvaraju
-		/// tačno jednom i ekran to javlja. Kraj sa ekrana na „Završio sam" u dva dodira; rezultat nosi vrstu sesije.
+		/// tačno jednom i ekran to javlja. Na ekranu nema dugmeta za kraj (izmena zahteva 22.12.2026): kraj je iz portala
+		/// (PortalConfirmed); rezultat nosi vrstu sesije.
 		/// </summary>
 		[SkippableFact]
-		public Task CourierAssist_LoginWithSixDigits_PortalOpensOneDoor_EndOnScreen()
+		public Task CourierAssist_LoginWithSixDigits_PortalOpensOneDoor_EndFromPortal()
 		{
 			var pipe = RequireAgent();
-			return KioskSession.RunAsync(nameof(CourierAssist_LoginWithSixDigits_PortalOpensOneDoor_EndOnScreen), output, WithPipe(pipe), async kiosk => {
+			return KioskSession.RunAsync(nameof(CourierAssist_LoginWithSixDigits_PortalOpensOneDoor_EndFromPortal), output, WithPipe(pipe), async kiosk => {
 				await kiosk.WaitForLogLineAsync($"Agent pipe: server pokrenut ({pipe}", 0);
 				var session = NewId();
 				var mark = kiosk.Log.Mark();
@@ -353,9 +354,11 @@ namespace TopPos.E2E.Tests.Scenarios
 				mark = kiosk.Log.Mark();
 				await kiosk.Ui.TypeOnKeypadAsync(PresenceCode);
 				await kiosk.WaitForLogLineAsync($"{session}: kurir prijavljen kodom {PresenceCode}", mark);
-				await kiosk.Ui.WaitForAsync("RemoteServicePage.Courier.End");
+				await kiosk.Ui.WaitForTextAsync("Operater je preuzeo kontrolu");
 				Assert.Equal("Operater je preuzeo kontrolu", await kiosk.Ui.GetTextAsync("RemoteServicePage.Courier.Title"));
 				await kiosk.Ui.WaitForHiddenAsync("RemoteServicePage.OpenAll");
+				await kiosk.Ui.WaitForHiddenAsync("RemoteServicePage.End");
+				await kiosk.Ui.WaitForHiddenAsync("RemoteServicePage.Courier.End");
 
 				var unlockMark = await kiosk.Locker.MarkUnlocksAsync();
 				foreach (var doors in new[] { "all", "5,6", "5,5" }) {
@@ -370,15 +373,14 @@ namespace TopPos.E2E.Tests.Scenarios
 
 				await kiosk.Locker.CloseDoorAsync(5);
 				mark = kiosk.Log.Mark();
-				await kiosk.Ui.TapAsync("RemoteServicePage.Courier.End");
-				await kiosk.Ui.WaitForTextAsync("Vrata koja možda nisu zatvorena: 5");
-				Assert.Empty(kiosk.Log.TransitionsAfter(mark));
-				await kiosk.Ui.TapAsync("RemoteServicePage.Courier.End");
+				var (endExit, endResponse) = await LocalSystemAgentClient.RemoteServiceAsync(kiosk, pipe, "--remote-service-end", session, "--request-id", NewId());
+				Assert.Equal(0, endExit);
+				Assert.Equal(RemoteServiceEndModes.PortalConfirmed, AgentJson.ReadResult<RemoteServiceResult>(endResponse!)!.EndMode);
 				await kiosk.WaitForStateAsync(WorkflowState.Start, mark, TimeSpan.FromSeconds(30));
 				await kiosk.Ui.WaitForAsync("Header.Home");
 
 				var result = await SessionResultAsync(kiosk, pipe, session);
-				Assert.Equal((RemoteServiceKinds.CourierAssist, RemoteServicePhases.Ended, RemoteServiceEndModes.ScreenConfirmed),
+				Assert.Equal((RemoteServiceKinds.CourierAssist, RemoteServicePhases.Ended, RemoteServiceEndModes.PortalConfirmed),
 							 (result.Kind, result.Phase, result.EndMode));
 				Assert.Single(result.Openings);
 				Assert.Empty(result.DoorsNotClosed!);

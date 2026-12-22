@@ -169,7 +169,6 @@
     "RemoteServicePage.Courier.Locker": "Parcel locker %s",
     "RemoteServicePage.Courier.Opened": "Door %s is open",
     "RemoteServicePage.Courier.NotConfirmed": "Door %s did not confirm opening",
-    "RemoteServicePage.Courier.NotOpened": "Door %s was not opened",
-    "RemoteServicePage.Courier.End": "I'm done"
+    "RemoteServicePage.Courier.NotOpened": "Door %s was not opened"
   }
 }

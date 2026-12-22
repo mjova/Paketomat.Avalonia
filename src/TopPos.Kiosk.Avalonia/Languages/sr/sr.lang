@@ -169,7 +169,6 @@
     "RemoteServicePage.Courier.Locker": "Paketomat %s",
     "RemoteServicePage.Courier.Opened": "Otvorena su vrata %s",
     "RemoteServicePage.Courier.NotConfirmed": "Vrata %s nisu potvrdila otvaranje",
-    "RemoteServicePage.Courier.NotOpened": "Vrata %s nisu otvorena",
-    "RemoteServicePage.Courier.End": "Završio sam"
+    "RemoteServicePage.Courier.NotOpened": "Vrata %s nisu otvorena"
   }
 }
