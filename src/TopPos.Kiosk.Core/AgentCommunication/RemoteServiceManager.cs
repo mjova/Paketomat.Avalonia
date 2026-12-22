@@ -54,6 +54,9 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <summary>Najmanji razmak dva čitanja istog modula pri praćenju vrata u sesiji; <c>null</c> = vrata se ne prate.</summary>
 		public TimeSpan? DoorScanInterval { get; init; }
 
+		/// <summary><c>Locker.ServiceDoorNumber</c>: pomoć kuriru ih ne otvara; 0 = paketomat nema servisna vrata.</summary>
+		public int ServiceDoorNumber { get; init; }
+
 		/// <summary>Razmak magistrale po tipu kontrolera.</summary>
 		public static TimeSpan CommandGapFor(string controllerType)
 			=> controllerType is LockControllerTypes.Serial or LockControllerTypes.SerialDailyExpress ? TimeSpan.FromSeconds(2.5) : TimeSpan.Zero;
@@ -207,6 +210,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				DeadlineCheckInterval = _settings.DeadlineCheckInterval,
 				DoorStatesBaseline = _host.GetDoorStates(),
 				DoorScanInterval = _settings.DoorScanInterval,
+				ServiceDoorNumber = _settings.ServiceDoorNumber,
 			};
 			var session = new RemoteServiceSession(options, _controller, _journal, _status, _logger, _timeProvider,
 													_host.PauseDoorWatcherAsync, _delay, onEnded: ended => OnEnded(ended, lease),
@@ -319,11 +323,13 @@ namespace TopPos.Kiosk.AgentCommunication
 				return new(AgentResultCodes.ShuttingDown, "Kiosk se gasi.");
 			}
 			if (Find(payload.SessionId) is not { } session) {
-				// Završena pomoć kuriru: oblik zahteva se proverava kao u živoj sesiji (CourierAssist.md: InvalidRequest i posle kraja).
+				// Završena pomoć kuriru: pravila zahteva se proveravaju kao u živoj sesiji (CourierAssist.md: InvalidRequest i
+				// ServiceDoorNotAllowed i posle kraja).
 				if (_journal.TryGet(payload.SessionId, out var ended) && ended.Command == AgentCommands.BeginCourierAssist
-					&& RemoteServiceSession.CourierAssistRejection(payload.DoorNumbers, payload.All, DoorOpenSources.Portal) is { } rejection) {
-					_logger?.LogWarning($"{nameof(RemoteServiceManager)}: otvaranje {requestId} u završenoj pomoći kuriru {payload.SessionId} odbijeno: {rejection}");
-					return new(AgentResultCodes.InvalidRequest, rejection);
+					&& RemoteServiceSession.CourierAssistRejection(payload.DoorNumbers, payload.All, DoorOpenSources.Portal,
+																   _settings.ServiceDoorNumber) is { } rejection) {
+					_logger?.LogWarning($"{nameof(RemoteServiceManager)}: otvaranje {requestId} u završenoj pomoći kuriru {payload.SessionId} odbijeno: {rejection.Message}");
+					return new(rejection.ResultCode, rejection.Message);
 				}
 				return new(AgentResultCodes.NoServiceSession, "Servisna sesija ne postoji ili je završena.");
 			}

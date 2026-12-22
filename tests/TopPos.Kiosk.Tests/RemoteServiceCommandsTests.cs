@@ -119,7 +119,7 @@ namespace TopPos.Kiosk.Tests
 		private async Task<Kiosk> StartKiosk(bool started = true, string lifecycle = KioskLifecycles.Ready, bool? operational = true,
 											 IReadOnlyList<int>? unavailableModules = null, Func<RemoteServiceSession, ValueTask>? showSession = null,
 											 Func<IRemoteServiceHost, IRemoteServiceHost>? wrapHost = null, DoorStatesSnapshot? doorStates = null,
-											 TimeSpan? doorScanInterval = null)
+											 TimeSpan? doorScanInterval = null, int serviceDoorNumber = 0)
 		{
 			var time = new ManualTime(DateTimeOffset.UtcNow);
 			var status = new KioskStatusSource(TestAgentClient.LockerId, logger: null, time);
@@ -134,7 +134,8 @@ namespace TopPos.Kiosk.Tests
 			var host = new WorkflowRemoteServiceHost(m, coordinator, () => unavailableModules ?? [], () => Task.CompletedTask, logger: null, showSession,
 													 () => doorStates);
 			var manager = new RemoteServiceManager(journal, status, controller, wrapHost?.Invoke(host) ?? host,
-												   new RemoteServiceSettings { LockerBoxCount = 16, DeadlineCheckInterval = null, DoorScanInterval = doorScanInterval },
+												   new RemoteServiceSettings { LockerBoxCount = 16, DeadlineCheckInterval = null, DoorScanInterval = doorScanInterval,
+																			   ServiceDoorNumber = serviceDoorNumber },
 												   logger: null, time,
 												   delay: _ => Task.CompletedTask);
 			Kiosk? kiosk = null;
@@ -430,6 +431,38 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(k.Open(sessionId, [16]))).ResultCode);
 			await WaitUntilAsync(() => !k.Manager.Current!.IsOpening);
 			Assert.Equal([16], k.Controller.Opened);
+		}
+
+		/// <summary>
+		/// Pomoć kuriru ne otvara servisna vrata (CourierAssist.md, izmena 22.12.2026): ServiceDoorNotAllowed, bez otvaranja i
+		/// zapisa; oblik zahteva se proverava prvo, a pravilo važi i pre prijave. Servisna sesija ih otvara.
+		/// </summary>
+		[Fact]
+		public async Task Courier_assist_does_not_open_the_service_door()
+		{
+			var k = await StartKiosk(serviceDoorNumber: 7);
+			var courier = k.Courier();
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(courier)).ResultCode);
+
+			Assert.Equal(AgentResultCodes.ServiceDoorNotAllowed, (await k.Send(k.Open(courier.RequestId, [7]))).ResultCode);
+			Assert.Equal(PresenceCodeResult.Accepted, await k.Manager.Current!.SubmitPresenceCodeAsync(__code));
+			var open = k.Open(courier.RequestId, [7]);
+			var rejected = await k.Send(open);
+			Assert.Equal(AgentResultCodes.ServiceDoorNotAllowed, rejected.ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [7, 7]))).ResultCode);
+			Assert.Equal(AgentResultCodes.InvalidRequest, (await k.Send(k.Open(courier.RequestId, [7, 8]))).ResultCode);
+			Assert.False(k.Journal.TryGet(open.RequestId, out _));
+			Assert.Empty(Read<RemoteServiceResult>(k.Manager.GetCommandResult(courier.RequestId, afterSequence: null)).Openings);
+			Assert.Empty(k.Controller.Opened);
+
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.End(courier.RequestId))).ResultCode);
+			await WaitUntilAsync(() => k.Manager.Current == null && k.C.Owner == null);
+			Assert.Equal(AgentResultCodes.ServiceDoorNotAllowed, (await k.Send(k.Open(courier.RequestId, [7]))).ResultCode);
+
+			var sessionId = await k.BeginActive();
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(k.Open(sessionId, [7]))).ResultCode);
+			await WaitUntilAsync(() => !k.Manager.Current!.IsOpening);
+			Assert.Equal([7], k.Controller.Opened);
 		}
 
 		[Theory]

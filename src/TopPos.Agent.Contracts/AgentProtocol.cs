@@ -143,6 +143,11 @@ namespace TopPos.Agent.Contracts
 		public const string NoServiceSession = "NoServiceSession";
 		/// <summary>Serviser se još nije prijavio kodom na ekranu kioska (<see cref="RemoteServicePhases.AwaitingTechnician"/>).</summary>
 		public const string TechnicianNotPresent = "TechnicianNotPresent";
+		/// <summary>
+		/// Pomoć kuriru ne otvara servisna vrata (<c>Locker.ServiceDoorNumber</c>): <see cref="AgentCommands.OpenDoors"/> se odbija
+		/// ceo, bez otvaranja i upisa. Servisna sesija ih otvara.
+		/// </summary>
+		public const string ServiceDoorNotAllowed = "ServiceDoorNotAllowed";
 	}
 
 	/// <summary>Životni ciklus kiosk procesa (<see cref="KioskStatus.Lifecycle"/>).</summary>

@@ -297,6 +297,7 @@ namespace TopPos.Kiosk.UI
 															ReceiveTimeout = TimeSpan.FromMilliseconds(appConfiguration.General.DoorStatusResponseTimeout),
 															// Praćenje vrata u sesiji (DoorStates): isti modul najviše na 3 s (NCU nema razmak magistrale).
 															DoorScanInterval = TimeSpan.FromSeconds(3),
+															ServiceDoorNumber = appConfiguration.Locker.ServiceDoorNumber,
 														}, microsoftLogger);
 			var recipientPickup = new RecipientPickupManager(operationJournal, statusSource, _viewModel.CreateRecipientPickupHost(),
 															 new RecipientPickupSettings(appConfiguration.General.MinimumUnlockCodeLength,

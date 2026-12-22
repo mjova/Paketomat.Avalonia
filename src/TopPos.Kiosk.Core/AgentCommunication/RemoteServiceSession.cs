@@ -51,6 +51,9 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <c>null</c> = vrata se ne prate, stanje dolazi samo sa početka, iz otvaranja i sa kraja.
 		/// </summary>
 		public TimeSpan? DoorScanInterval { get; init; }
+
+		/// <summary>Servisna vrata (<c>Locker.ServiceDoorNumber</c>): pomoć kuriru ih ne otvara; 0 = nema ih.</summary>
+		public int ServiceDoorNumber { get; init; }
 	}
 
 	/// <summary>Ishod unosa koda prisustva.</summary>
@@ -450,10 +453,12 @@ namespace TopPos.Kiosk.AgentCommunication
 		public async Task<OpenDoorsStart> StartOpenDoorsAsync(IReadOnlyList<int>? doorNumbers, bool all, string source,
 															   string? requestId = null, string fingerprint = "")
 		{
-			if (IsCourierAssist && CourierAssistRejection(doorNumbers, all, source) is { } rejection) {
+			// Pravila pomoći kuriru zavise samo od zahteva, pa važe pre stanja sesije (i pre prijave): prvo oblik (InvalidRequest),
+			// pa servisna vrata.
+			if (IsCourierAssist && CourierAssistRejection(doorNumbers, all, source, _options.ServiceDoorNumber) is { } rejection) {
 				_logger?.LogWarning($"{nameof(RemoteServiceSession)} {SessionId}: otvaranje ({source}{(requestId != null ? $", {requestId}" : "")}) " +
-									$"odbijeno: {rejection}");
-				return new(AgentResultCodes.InvalidRequest, rejection);
+									$"odbijeno: {rejection.Message}");
+				return new(rejection.ResultCode, rejection.Message);
 			}
 			IReadOnlyList<int> doors = all
 				? Enumerable.Range(1, LockerBoxCount).ToList()
@@ -503,17 +508,24 @@ namespace TopPos.Kiosk.AgentCommunication
 		}
 
 		// Pomoć kuriru: operater iz portala otvara jedna po jedna vrata; ekran nema dugmad za otvaranje.
-		/// <summary>Oblik otvaranja koji pomoć kuriru ne dozvoljava (<see cref="AgentResultCodes.InvalidRequest"/>); <c>null</c> = dozvoljen.</summary>
-		internal static string? CourierAssistRejection(IReadOnlyList<int>? doorNumbers, bool all, string source)
+		/// <summary>
+		/// Otvaranje koje pomoć kuriru ne dozvoljava: oblik zahteva (<see cref="AgentResultCodes.InvalidRequest"/>), pa servisna
+		/// vrata (<see cref="AgentResultCodes.ServiceDoorNotAllowed"/>); <c>null</c> = dozvoljeno.
+		/// </summary>
+		internal static (string ResultCode, string Message)? CourierAssistRejection(IReadOnlyList<int>? doorNumbers, bool all, string source,
+																					 int serviceDoorNumber = 0)
 		{
 			if (source != DoorOpenSources.Portal) {
-				return $"U pomoći kuriru vrata se otvaraju samo iz portala (izvor {source}).";
+				return (AgentResultCodes.InvalidRequest, $"U pomoći kuriru vrata se otvaraju samo iz portala (izvor {source}).");
 			}
 			if (all) {
-				return "U pomoći kuriru nije dozvoljeno otvaranje svih vrata.";
+				return (AgentResultCodes.InvalidRequest, "U pomoći kuriru nije dozvoljeno otvaranje svih vrata.");
 			}
 			if (doorNumbers is not { Count: 1 }) {
-				return $"U pomoći kuriru zadaju se tačno jedna vrata (zadato {doorNumbers?.Count ?? 0}).";
+				return (AgentResultCodes.InvalidRequest, $"U pomoći kuriru zadaju se tačno jedna vrata (zadato {doorNumbers?.Count ?? 0}).");
+			}
+			if (serviceDoorNumber > 0 && doorNumbers.Contains(serviceDoorNumber)) {
+				return (AgentResultCodes.ServiceDoorNotAllowed, $"U pomoći kuriru se ne otvaraju servisna vrata ({serviceDoorNumber}).");
 			}
 			return null;
 		}
