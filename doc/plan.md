@@ -259,11 +259,11 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       na svakom računaru (RustDesk ne vidi ravan kursora), `XCURSOR_PATH` samo za cage (strelica kioska iz sistemske teme).
       Proba na .82 (probni build, uinput): dodir stiže kao dodir (ne prikazuje kursor), skrivanje na dodir i posle 10 s;
       korisnik potvrdio preko RustDesk-a. Pravi hardver: proveriti touchscreen (log „Kursor miša“)
-- [ ] Ostatak: potrošnja CPU na pravom hardveru. Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
+- [x] Potrošnja CPU na pravom hardveru — zatvoreno: pravi računar RSBG-DE-XP000224 (produkcija, Celeron J6412, i915, 4.0.18, 23.12.2026): kiosk, cage i Xwayland crtaju preko GPU-a (`renderD128` preko logind sesije, grupa `render` nije potrebna); % jednog jezgra (kiosk + cage + Xwayland): čuvar ~8 %, unos koda ~47 % (kiosk 35 %), dok RustDesk gleda ekran (RustDesk sam do 86 %); 30 fps nije potreban. Ranije: Linux4 (VM bez 3D, 1.–2.12.2026): početni ekran ~1 % jezgra; stranica
       sa animacijom (unos šifre) ~90 % (kiosk 51–72 %, Xwayland i cage po ~17 %), jer se crta softverski (Avalonia odbija
       llvmpipe; `toppos` nema grupu `render`). Na pravom računaru izmeriti, pa po potrebi grupa `render` (GPU) i 30 fps
       animacija; proba `tools/proba-install.sh` (i deinstalacija) na VM-u bez Agenta
-- [ ] RustDesk slika na pravom računaru: na VMware-u sa GPU iscrtavanjem cage-a RustDesk-ovo DRM hvatanje ne radi („waiting
+- [x] RustDesk slika na pravom računaru — zatvoreno: radi na Test111 (9.12.) i na RSBG-DE-XP000224 (23.12.), oba i915 sa GPU iscrtavanjem cage-a. Ranije: na VMware-u sa GPU iscrtavanjem cage-a RustDesk-ovo DRM hvatanje ne radi („waiting
       for image“, `.74` 2.12.2026), pa `kiosk-session.sh` za `vmwgfx` crta softverski. Na pravom računaru (posle
       podešavanja RustDesk-a iz portala, sa sesijom `toppos`) proveriti sliku; ako je nema, odluka: softverski svuda ili
       podešavanje u config-u. Meriti zajedno sa CPU-om. Na VM-u i sa `pixman`-om slika povremeno treperi (RustDesk
