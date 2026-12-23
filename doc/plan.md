@@ -3,7 +3,7 @@
 > Putanje i reference `fajl:linija` u ovom planu odnose se na **`Paketomat.v2`** na commit-u `0029647`, osim gde
 > piše drugačije. Plan je prenet iz v2 (`doc/plan-linux.md`) 9.11.2026.
 
-Status: **F0a završen 9.11.2026** (sekcija 10); F0b čeka ciljni uređaj. Nastalo 9.11.2026 iz pregleda koda v2 na grani `dev` (`0029647`), dopunjeno
+Status: **F0a završen 9.11.2026** (sekcija 10); F0b završen 23.12.2026 (korisnik 23.12.2026: ISO, dodir, kontroleri, skener, POS, zvuk, gašenje i nestanak struje provereni na pravom uređaju; PenPOS/ESIR se ne koristi ni na jednom paketomatu). Nastalo 9.11.2026 iz pregleda koda v2 na grani `dev` (`0029647`), dopunjeno
 Codex review-om (sekcija 9). Prvi korak je proba na Linuxu (F0); nastavak zavisi od odluke klijenta. Cilj je da v4
 bude naslednik v2 na **obe** platforme.
 
@@ -150,8 +150,8 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
 - [ ] Daljinska podrška na Linux uređaju (šta menja RDP/AnyDesk), bez desktopa: RustDesk pod `cage`-om, ako ne prođe
       `wayvnc` kroz SSH tunel ili VPN (plan Linux agenta, odluke 24.11.2026); proba sa instalacijom sa ISO-a
       (`deploy/linux/iso`) kod operatera, uz prijavu na portal
-- [~] Jedan serijski kontroler i jedan TCP kontroler (NCU16L/24L) na Linuxu — TCP (NCU24L sim) da; serijski — F0b
-- [~] Pravi POS i PenPOS/ESIR ako su dostupni, inače simulatori — simulatori da (svi POS scenariji); pravi — F0b
+- [x] Jedan serijski kontroler i jedan TCP kontroler (NCU16L/24L) na Linuxu — TCP (NCU24L sim) da; serijski na pravom uređaju (F0b, 23.12.2026)
+- [x] Pravi POS i PenPOS/ESIR ako su dostupni, inače simulatori — simulatori da (svi POS scenariji); pravi POS na uređaju (F0b, 23.12.2026); PenPOS/ESIR se ne koristi
 - [x] Build i testovi u CI na Linuxu i Windows-u od prvog dana; verzija Avalonia i backend-a fiksirana
 - [x] Platformski sloj (sekcija 1a) postoji kao struktura; za probu potpuno implementirane samo Linux strane koje
       tok koristi, Windows strane koliko treba za razvoj sa simulatorima
@@ -279,7 +279,7 @@ Cilj: na ciljnom Linux uređaju dokazati najrizičnije delove jednim kompletnim 
       (`uninstall.sh` OK, izlaz kiosk-a 0,2 s)
 
 ### F6 — Pilot (2–3 nedelje)
-- [ ] Sva četiri tipa kontrolera, POS, PenPOS/ESIR, barkod, gašenje, nestanak struje
+- [x] Sva četiri tipa kontrolera, POS, barkod, gašenje, nestanak struje — provereno na pravom uređaju (F0b, korisnik 23.12.2026); PenPOS/ESIR se ne koristi
 - [ ] Pun E2E, višednevni burn-in
 
 ### F7 — Prelazak Windows flote na v4 — OTKAZANO 1.12.2026
@@ -335,7 +335,7 @@ Jedan iskusan programer koji zna projekat; čovek-nedelje odvojene od kalendara.
 ## 8. Rizici
 
 1. **ServiceAgent** — bez njega nema daljinskog upravljanja ni nadogradnje.
-2. **PenPOS/ESIR na Linuxu** — nepotvrđena zavisnost fiskalizacije.
+2. **PenPOS/ESIR na Linuxu** — nepotvrđena zavisnost fiskalizacije. Rešeno 23.12.2026: PenPOS/ESIR se ne koristi ni na jednom paketomatu (korisnik).
 3. **Dva koda dok traje prelaz** — ispravke se prenose ručno (`PORTED_FROM.md`) do F7; što ranije F7, to kraće.
 4. **Kiosk na Linuxu** — touch, rotacija, zaključavanje, daljinska podrška.
 5. Serijski uređaji — drajveri USB adaptera, ponovno povezivanje.
