@@ -644,7 +644,13 @@ namespace TopPos.Kiosk.ViewModels
 				}
 				// v4: poruka o kvaru prema trenutnom stanju (servisna sesija ima prednost, ApplyLockerStatusMessage).
 				ApplyLockerStatusMessage();
-				if (isLockerOperational == true) {
+				if (isLockerOperational != true) {
+					// Van funkcije od pokretanja (korisnik 26.12.2026): iz Idle na Start, kao kad paketomat prestane da radi
+					// posle Start-a — stranica je ugašena, a Home, status uređaja i servisne sesije (samo iz Start-a) rade.
+					await _workflowMachine.FireGuardedAsync(() => _workflowMachine.State == WorkflowState.Idle && _coordinator.Owner == null,
+															WorkflowTrigger.Reset).ConfigureAwait(false);
+				}
+				else {
 					// Reset samo za prvi Start (iz Idle) i osvežavanje slobodnog Start-a. Sesija u toku se ne prekida: završava se
 					// svojim tokom ili rokom (ranije su vrata otvorena u toku ostajala bez praćenja). Ni gašenje prihvaćeno u Idle
 					// (vlasnik Agent) ne prelazi u Start.

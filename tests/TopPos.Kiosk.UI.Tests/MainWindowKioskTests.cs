@@ -251,7 +251,7 @@ namespace TopPos.Kiosk.UI.Tests
 			}
 		}
 
-		/// <summary>Kontroler nije dostupan pri startu: kiosk ostaje u Idle sa porukom o kvaru, a čuvar je i tada prekriva.</summary>
+		/// <summary>Kontroler nije dostupan pri startu: kiosk je na Start-u sa porukom o kvaru, a čuvar je i tada prekriva.</summary>
 		[AvaloniaFact]
 		public void Screen_saver_covers_out_of_order_message()
 		{
@@ -267,8 +267,9 @@ namespace TopPos.Kiosk.UI.Tests
 		public static TheoryData<string> Screens => new(__screens.Keys);
 
 		/// <summary>
-		/// Paketomat van funkcije (korisnik 26.12.2026): stranica je ugašena, a Home i jezik u zaglavlju primaju dodir kroz sloj
-		/// poruke o kvaru (ranije je ceo kiosk bio ugašen). Posle izbora jezika i poruka o kvaru je na izabranom jeziku.
+		/// Paketomat van funkcije od pokretanja (korisnik 26.12.2026): kiosk iz Idle prelazi na Start, stranica je ugašena, a Home
+		/// i jezik u zaglavlju primaju dodir kroz sloj poruke o kvaru (ranije je ceo kiosk bio ugašen). Posle izbora jezika i
+		/// poruka o kvaru je na izabranom jeziku; dug Home (komanda) otvara status uređaja i u tom stanju.
 		/// </summary>
 		[AvaloniaTheory]
 		[MemberData(nameof(Screens))]
@@ -278,7 +279,8 @@ namespace TopPos.Kiosk.UI.Tests
 			using var bindingErrors = new BindingErrors();
 			using var kiosk = new Kiosk("Posta", controller: new UnavailableController());
 			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = width, Height = height },
-									  viewModel => viewModel.IsLockerOperational == false && viewModel.ShowMessage);
+									  viewModel => viewModel.IsLockerOperational == false && viewModel.ShowMessage
+												   && viewModel.CurrentPage is StartViewModel);
 			Assert.Equal("Paketomat trenutno nije u funkciji.", kiosk.ViewModel.Message);
 			Assert.True(kiosk.ViewModel.IsMessageTouchThrough);
 
@@ -293,6 +295,19 @@ namespace TopPos.Kiosk.UI.Tests
 			Assert.False(kiosk.ViewModel.ShowLanguageSelector);
 			Assert.Equal("The locker is unavailable.", kiosk.ViewModel.Message);
 			Assert.True(kiosk.ViewModel.IsMessageTouchThrough);
+
+			kiosk.ViewModel.DisplayDeviceStatusCommand.Execute(null);
+			var elapsed = Stopwatch.StartNew();
+			while (!kiosk.ViewModel.IsDeviceStatusActive) {
+				Assert.True(elapsed.Elapsed < __startTimeout, "status uređaja se nije otvorio dok paketomat nije u funkciji");
+				Pump(TimeSpan.FromMilliseconds(10));
+			}
+			kiosk.ViewModel.DeviceStatus!.CloseCommand.Execute(null);
+			while (kiosk.ViewModel.IsDeviceStatusActive) {
+				Assert.True(elapsed.Elapsed < __startTimeout, "status uređaja se nije zatvorio");
+				Pump(TimeSpan.FromMilliseconds(10));
+			}
+			Assert.Equal("The locker is unavailable.", kiosk.ViewModel.Message);
 			Assert.Empty(bindingErrors.Messages);
 		}
 

@@ -62,9 +62,9 @@ namespace TopPos.E2E.Tests.Infrastructure
 		public Func<KioskSession, Task>? BeforeClientStartAsync { get; init; }
 
 		/// <summary>
-		/// Kontroler ne radi od starta (npr. moduli isključeni u <see cref="BeforeClientStartAsync"/>): klijent ostaje u Idle,
-		/// sa porukom da paketomat nije u funkciji, i ne prikazuje StartPage — Start tek kad paketomat proradi
-		/// (MainWindowViewModel.OnLockerStatusChanged). Start klijenta se zato čeka po toj poruci u logu. Scenario pre kraja
+		/// Kontroler ne radi od starta (npr. moduli isključeni u <see cref="BeforeClientStartAsync"/>): klijent prelazi na Start
+		/// sa porukom da paketomat nije u funkciji i ugašenom stranicom (MainWindowViewModel.OnLockerStatusChanged, 26.12.2026;
+		/// ranije je ostajao u Idle). Start klijenta se čeka po toj poruci u logu. Scenario pre kraja
 		/// uključuje module, da opšte provere posle scenarija nađu kiosk na Start-u.
 		/// </summary>
 		public bool StartsOutOfOrder { get; init; }

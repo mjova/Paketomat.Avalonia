@@ -124,21 +124,27 @@ namespace TopPos.E2E.Tests.Scenarios
 		}
 
 		/// <summary>
-		/// Z01b (korisnik 26.12.2026): paketomat van funkcije — Start je ugašen, a zaglavlje radi kroz poruku o kvaru. Izbor
-		/// jezika prevodi i poruku; Home držan 3 s otvara status uređaja, a posle zatvaranja poruka o kvaru ostaje.
+		/// Z01b (korisnik 26.12.2026): paketomat van funkcije od pokretanja (moduli isključeni pre starta, kao na .82) — kiosk
+		/// iz Idle prelazi na Start, Start je ugašen, a zaglavlje radi kroz poruku o kvaru. Izbor jezika prevodi i poruku; Home
+		/// držan 3 s otvara status uređaja, a posle zatvaranja poruka o kvaru ostaje.
 		/// </summary>
 		[RealMouseFact]
 		public Task OutOfOrder_HomeAndLanguageWork_MessageFollowsLanguage()
 		{
 			var options = new KioskOptions {
 				ConfigureClient = c => c["Locker"]!["DoorWatcherFrequency"] = 3000,
+				BeforeClientStartAsync = async kiosk => {
+					await kiosk.Locker.SetModuleAsync(1, isOn: false);
+					await kiosk.Locker.SetModuleAsync(2, isOn: false);
+					kiosk.Trace("moduli 1 i 2 isključeni pre starta klijenta");
+				},
+				StartsOutOfOrder = true,
 			};
 			return KioskSession.RunAsync(nameof(OutOfOrder_HomeAndLanguageWork_MessageFollowsLanguage), output, options, async kiosk => {
-				var mark = kiosk.Log.Mark();
-				await kiosk.Locker.SetModuleAsync(1, isOn: false);
-				await kiosk.Locker.SetModuleAsync(2, isOn: false);
-				await kiosk.WaitForLogLineAsync("Paketomat je u funkciji = [False]", mark, TimeSpan.FromSeconds(60));
+				await kiosk.WaitForStateAsync(WorkflowState.Start, 0, TimeSpan.FromSeconds(60));
+				await kiosk.Ui.WaitForPageAsync("StartPage");
 				await kiosk.Ui.WaitForTextAsync("Paketomat trenutno nije u funkciji");
+				var mark = kiosk.Log.Mark();
 				Assert.False(await kiosk.Ui.IsEnabledAsync("StartPage.RecipientPickUpPackage"), "Start mora biti ugašen");
 				Assert.True(await kiosk.Ui.IsEnabledAsync("Header.Home"), "Home mora raditi i van funkcije");
 
