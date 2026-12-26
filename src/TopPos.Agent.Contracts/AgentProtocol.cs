@@ -105,15 +105,33 @@ namespace TopPos.Agent.Contracts
 		/// bezopasni; kao <see cref="GetUnrecordedPayments"/>, bez obaveznog <see cref="AgentRequest.ClientInstanceId"/> i roka.
 		/// </summary>
 		public const string AckUnrecordedPayments = "AckUnrecordedPayments";
+		/// <summary>
+		/// Ishod provere servisnog ključa (<see cref="ServiceUnlockResultPayload"/>) za pokušaj iz događaja
+		/// <see cref="AgentEvents.ServiceUnlockAttempt"/>. Vezan je za vezu koja je primila pokušaj (mora biti pretplaćena);
+		/// kiosk ga prihvata jednom, samo za otvoren pokušaj. Uz <see cref="ServiceUnlockResults.Ok"/> odgovor stiže kad sesija
+		/// <see cref="RemoteServiceKinds.LocalService"/> počne i nosi <see cref="RemoteServiceResult"/>.
+		/// </summary>
+		public const string ServiceUnlockResult = "ServiceUnlockResult";
+		/// <summary>
+		/// Da li Agent može da proverava servisni ključ (<see cref="ServiceUnlockStatePayload"/>). Agent je šalje posle svake
+		/// pretplate i pri promeni; vezana je za pretplaćenu vezu i važi dok ta veza traje.
+		/// </summary>
+		public const string ServiceUnlockState = "ServiceUnlockState";
 	}
 
-	/// <summary>Vrste događaja (<see cref="AgentEvent.Event"/>). Oba nose kompletan snapshot.</summary>
+	/// <summary>Vrste događaja (<see cref="AgentEvent.Event"/>). Statusni događaji nose kompletan snapshot.</summary>
 	public static class AgentEvents
 	{
 		/// <summary>Promena statusa (nova revizija).</summary>
 		public const string StatusChanged = "StatusChanged";
 		/// <summary>Potvrda da je kiosk živ: ista revizija, novo <see cref="KioskStatus.ObservedAtUtc"/>.</summary>
 		public const string Heartbeat = "Heartbeat";
+		/// <summary>
+		/// Serviser je uneo servisni ključ (<see cref="AgentEvent.ServiceUnlock"/>, bez <see cref="AgentEvent.Status"/>). Ide samo
+		/// na pretplaćenu vezu koja je poslednja javila <see cref="ServiceUnlockStatePayload.Available"/>; Agent odgovara komandom
+		/// <see cref="AgentCommands.ServiceUnlockResult"/> u roku <see cref="ServiceUnlockLimits.ResultTimeoutSeconds"/>.
+		/// </summary>
+		public const string ServiceUnlockAttempt = "ServiceUnlockAttempt";
 	}
 
 	/// <summary>Stabilni kodovi rezultata (<see cref="AgentResponse.ResultCode"/>).</summary>

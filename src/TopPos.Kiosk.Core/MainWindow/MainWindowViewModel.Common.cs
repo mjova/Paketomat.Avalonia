@@ -3,6 +3,7 @@ using Flatsoft.Common.UI;
 using Microsoft.Extensions.Logging;
 using System.IO;
 using System.Windows.Input;
+using TopPos.Agent.Contracts;
 using TopPos.Kiosk.AgentCommunication;
 using TopPos.Kiosk.Workflow;
 using TopPos.LockController;
@@ -183,16 +184,19 @@ namespace TopPos.Kiosk.ViewModels
 					return true;
 				}
 				this.IsDeviceStatusActive = true;
+				ServiceUnlockOutcome? unlocked = null;
 				// Signal oslobađanja baš ove rezervacije, uzet dok je ona vlasnik: posle End kiosk može odmah da zauzme drugi
 				// (npr. servisni barkod), a njegova sesija ne sme da produži gašenje kioska ispod sloja.
 				var released = _coordinator.WaitUntilFreeAsync(Timeout.InfiniteTimeSpan);
 				try {
 					// v4: sloj preko glavnog prozora umesto WPF ShowDialog — komanda čeka zatvaranje sloja. Provere uređaja su
 					// posao operacije: End posle zatvaranja oslobađa kiosk tek kad se (otkazane) provere završe.
-					var deviceStatus = new DeviceStatusViewModel(_barcodeScannerClient, _posClient, _applicationContext, _languageManager, _logger);
+					var deviceStatus = new DeviceStatusViewModel(_barcodeScannerClient, _posClient, _applicationContext, _languageManager, _logger,
+																 _serviceUnlock);
 					this.DeviceStatus = deviceStatus;
 					var checks = _coordinator.TryRun(operation, deviceStatus.Initialize);	// prati ga koordinator (End čeka njegov kraj)
 					await deviceStatus.Closed;
+					unlocked = deviceStatus.UnlockOutcome;
 				}
 				finally {
 					this.DeviceStatus = null;
@@ -205,6 +209,9 @@ namespace TopPos.Kiosk.ViewModels
 				}
 				finally {
 					this.IsDeviceStatusActive = false;
+				}
+				if (unlocked != null) {
+					await StartLocalServiceAsync(unlocked);
 				}
 				return true;
 			});
@@ -976,6 +983,48 @@ namespace TopPos.Kiosk.ViewModels
 		/// </summary>
 		/// <summary>Red neevidentiranih uplata za Agenta (<see cref="UnrecordedPaymentOutbox"/>).</summary>
 		public UnrecordedPaymentOutbox? UnrecordedPayments => _paymentConfirmationSender.UnrecordedPayments;
+
+		private ServiceUnlockCoordinator? _serviceUnlock;
+		private Func<string, IReadOnlyList<LayoutBox>?, AgentCommandResult>? _beginLocalService;
+
+		/// <summary>
+		/// Servisni ključ (ugovor ServiceUnlock.md): dugme „Održavanje“ u statusu uređaja i početak sesije
+		/// <see cref="RemoteServiceKinds.LocalService"/> posle <see cref="ServiceUnlockResults.Ok"/>. Bez poziva dugmeta nema.
+		/// </summary>
+		public void ConfigureServiceUnlock(ServiceUnlockCoordinator coordinator, Func<string, IReadOnlyList<LayoutBox>?, AgentCommandResult> beginLocalService)
+		{
+			_serviceUnlock = coordinator;
+			_beginLocalService = beginLocalService;
+		}
+
+		// Posle Ok i oslobađanja servisne rezervacije: početak sesije; ishod je odgovor Agentu na ServiceUnlockResult.
+		private async Task StartLocalServiceAsync(ServiceUnlockOutcome outcome)
+		{
+			// Agentu je u međuvremenu istekao rok (npr. provera uređaja nije puštala kiosk): sesija ne sme da počne.
+			if (!outcome.TryBeginStart()) {
+				_logger?.LogWarning($"Servisni ključ: pokušaj {outcome.AttemptId} je Agentu već završen neuspehom; servisna sesija se ne pokreće.");
+				_ = DisplayMessage(this["StartPage.LocalServiceNotStarted"], MessageType.Error);
+				return;
+			}
+			AgentCommandResult result;
+			try {
+				result = _beginLocalService?.Invoke(outcome.AttemptId!, outcome.Layout)
+						 ?? new(AgentResultCodes.NotReady, "Kiosk ne podržava servisnu sesiju na ključ.");
+				if (result.Pending is { } pending) {
+					result = await pending.ConfigureAwait(false);
+				}
+			}
+			catch (Exception ex) {
+				_logger?.LogError(ex, "Servisni ključ: servisna sesija nije počela.");
+				result = new(AgentResultCodes.InternalError, "Greška kioska pri početku servisne sesije.");
+			}
+			outcome.CompleteStart(result);
+			if (result.ResultCode != AgentResultCodes.Completed) {
+				// Serviser je uneo ispravan ključ, a sloj je zatvoren: bez poruke ne bi znao da treba da pokuša ponovo.
+				_logger?.LogWarning($"Servisni ključ: posle ishoda Ok (pokušaj {outcome.AttemptId}) servisna sesija nije počela: {result.ResultCode} — {result.Message}");
+				await DisplayMessage(this["StartPage.LocalServiceNotStarted"], MessageType.Error);
+			}
+		}
 
 		public IRemoteServiceHost CreateRemoteServiceHost()
 			=> new WorkflowRemoteServiceHost(_workflowMachine, _coordinator, _doorWatcher.GetUnavailableModules, PauseDoorWatcherAsync, _logger,

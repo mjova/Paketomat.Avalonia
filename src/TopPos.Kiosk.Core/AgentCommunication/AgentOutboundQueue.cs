@@ -29,7 +29,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			_maxPendingResponses = maxPendingResponses;
 		}
 
-		/// <summary>Stavka reda: odgovor ili statusni događaj (snapshot se pretvara u poruku tek pri slanju).</summary>
+		/// <summary>Stavka reda: odgovor, statusni događaj (snapshot se pretvara u poruku tek pri slanju) ili pokušaj servisnog ključa.</summary>
 		public sealed class Entry
 		{
 			public AgentResponse? Response { get; init; }
@@ -39,6 +39,9 @@ namespace TopPos.Kiosk.AgentCommunication
 			public string? EventKind { get; set; }
 
 			public string? SubscriptionId { get; set; }
+
+			/// <summary>Događaj <see cref="AgentEvents.ServiceUnlockAttempt"/>; ne spaja se sa drugim stavkama.</summary>
+			public ServiceUnlockAttemptPayload? ServiceUnlock { get; init; }
 
 			/// <summary>Ishod upisa odgovora (<c>true</c> = upisan u pipe); završava ga pisac veze ili <see cref="CompleteAndDropUnsent"/>.</summary>
 			public TaskCompletionSource<bool>? Written { get; init; }
@@ -91,6 +94,19 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// </summary>
 		public void EnqueueHeartbeat(KioskStatusSnapshot status, string subscriptionId)
 			=> EnqueueStatus(status, AgentEvents.Heartbeat, subscriptionId);
+
+		/// <summary>Događaj <see cref="AgentEvents.ServiceUnlockAttempt"/> za pretplatu; false kad je red završen.</summary>
+		public bool TryEnqueueServiceUnlockAttempt(ServiceUnlockAttemptPayload attempt, string subscriptionId)
+		{
+			lock (_lock) {
+				if (_completed) {
+					return false;
+				}
+				_entries.AddLast(new Entry { ServiceUnlock = attempt, EventKind = AgentEvents.ServiceUnlockAttempt, SubscriptionId = subscriptionId });
+			}
+			_signal.Release();
+			return true;
+		}
 
 		/// <summary>Posle ovoga se ništa ne dodaje; pisac pošalje ono što je ostalo i dobija <c>null</c>.</summary>
 		public void Complete()

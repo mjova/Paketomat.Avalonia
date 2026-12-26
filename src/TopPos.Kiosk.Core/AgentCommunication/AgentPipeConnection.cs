@@ -15,6 +15,7 @@ namespace TopPos.Kiosk.AgentCommunication
 	internal sealed class AgentPipeConnection
 	{
 		private static readonly string[] __statusCommands = [AgentCommands.GetStatus, AgentCommands.SubscribeStatus];
+		private static readonly string[] __serviceUnlockCommands = [AgentCommands.ServiceUnlockResult, AgentCommands.ServiceUnlockState];
 		private const int MaxRequestIdLength = 64;
 
 		private readonly IAgentChannelConnection _channel;
@@ -23,6 +24,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly AgentPipeServerOptions _options;
 		private readonly KioskStatusSource _statusSource;
 		private readonly AgentCommandDispatcher? _commands;
+		private readonly ServiceUnlockCoordinator? _serviceUnlock;
 		private readonly ILogger? _logger;
 		private readonly string _allowedClient;
 		// Klijent proveren u handshake-u (za log komandi).
@@ -37,8 +39,10 @@ namespace TopPos.Kiosk.AgentCommunication
 		private Task? _close;
 
 		public AgentPipeConnection(IAgentChannelConnection channel, int connectionId, AgentPipeServerOptions options, KioskStatusSource statusSource,
-									AgentCommandDispatcher? commands, ILogger? logger, CancellationToken serverToken, string allowedClient)
+									AgentCommandDispatcher? commands, ILogger? logger, CancellationToken serverToken, string allowedClient,
+									ServiceUnlockCoordinator? serviceUnlock = null)
 		{
+			_serviceUnlock = serviceUnlock;
 			_channel = channel;
 			_pipe = channel.Stream;
 			_connectionId = connectionId;
@@ -114,6 +118,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				_subscription?.Dispose();
 				_subscription = null;
 			}
+			_serviceUnlock?.ConnectionClosed(_connectionId);
 			_outbound.Complete();
 			var writer = _writer;
 			if (writer != null && drainTimeout > TimeSpan.Zero) {
@@ -187,7 +192,8 @@ namespace TopPos.Kiosk.AgentCommunication
 				ClientInstanceId = _statusSource.ClientInstanceId,
 				ApplicationVersion = _options.ApplicationVersion,
 				HeartbeatIntervalMs = (int) _options.HeartbeatInterval.TotalMilliseconds,
-				SupportedCommands = [.. __statusCommands, .. _commands?.Commands ?? []],
+				SupportedCommands = [.. __statusCommands, .. _commands?.Commands ?? [], .. _serviceUnlock != null ? __serviceUnlockCommands : []],
+				Brand = _options.Brand,
 			};
 			await WriteFrameAsync(AgentJson.Serialize(hello), token).ConfigureAwait(false);
 			if (protocolVersion != AgentProtocol.Version) {
@@ -236,6 +242,8 @@ namespace TopPos.Kiosk.AgentCommunication
 				}
 				case AgentCommands.SubscribeStatus:
 					return Subscribe(request);
+				case AgentCommands.ServiceUnlockResult or AgentCommands.ServiceUnlockState when _serviceUnlock != null:
+					return EnqueueCommandResult(request, HandleServiceUnlock(request, _serviceUnlock));
 				default: {
 					if (_commands?.Dispatch(request, _peer!) is { } result) {
 						return EnqueueCommandResult(request, result);
@@ -290,6 +298,46 @@ namespace TopPos.Kiosk.AgentCommunication
 			return enqueued;
 		}
 
+		// Servisni ključ: komande vezane za ovu vezu i njenu pretplatu (ne idu kroz dispatcher, ne pamte RequestId).
+		private AgentCommandResult HandleServiceUnlock(AgentRequest request, ServiceUnlockCoordinator coordinator)
+		{
+			var now = coordinator.TimeProvider.GetUtcNow();
+			AgentCommandResult result;
+			string content = "";
+			if (AgentCommandDispatcher.ValidateEnvelope(request, now) is { } rejected) {
+				result = rejected;
+			}
+			else if (AgentCommandDispatcher.IsExpired(request, now)) {
+				result = new(AgentResultCodes.Expired, "Rok zahteva je istekao.");
+			}
+			else if (SubscriptionId == null) {
+				result = new(AgentResultCodes.InvalidRequest, "Komanda traži pretplatu na status (SubscribeStatus) na ovoj vezi.");
+			}
+			else if (request.Command == AgentCommands.ServiceUnlockState) {
+				var error = RemoteServicePayloads.TryRead<ServiceUnlockStatePayload>(request, out var state);
+				content = state is null ? "" : $"available={state.Available}, pauza={state.CooldownUntilUtc?.ToString("O") ?? "-"}";
+				result = error != null ? new(AgentResultCodes.InvalidRequest, error) : coordinator.HandleState(_connectionId, state!, SendServiceUnlockAttempt);
+			}
+			else {
+				var error = RemoteServicePayloads.TryRead<ServiceUnlockResultPayload>(request, out var outcome);
+				if (error == null && string.IsNullOrWhiteSpace(outcome!.AttemptId)) {
+					error = "AttemptId je obavezan.";
+				}
+				if (error == null && !ServiceUnlockResults.IsKnown(outcome!.Result)) {
+					error = "Result nije poznat.";
+				}
+				content = outcome is null ? "" : $"pokušaj={outcome.AttemptId}, ishod={outcome.Result}";
+				result = error != null ? new(AgentResultCodes.InvalidRequest, error) : coordinator.HandleResult(_connectionId, outcome!);
+			}
+			var level = result.ResultCode is AgentResultCodes.Completed or AgentResultCodes.InProgress ? LogLevel.Information : LogLevel.Warning;
+			_logger?.Log(level, "Agent pipe [{ConnectionId}]: {Command} {RequestId} ({Content}) → {ResultCode}: {Message}",
+						 _connectionId, request.Command, Sanitize(request.RequestId), Sanitize(content, 200), result.ResultCode, result.Message);
+			return result;
+		}
+
+		private bool SendServiceUnlockAttempt(ServiceUnlockAttemptPayload attempt)
+			=> SubscriptionId is { } subscriptionId && _outbound.TryEnqueueServiceUnlockAttempt(attempt, subscriptionId);
+
 		// Atomska pretplata: odgovor sa početnim snapshot-om ide u red pod lock-om izvora, pre prve naredne promene.
 		// Ponovljen zahtev na istoj vezi obnavlja postojeću pretplatu (isti ID), bez dupliranja događaja.
 		private bool Subscribe(AgentRequest request)
@@ -297,6 +345,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			lock (_subscriptionLock) {
 				_subscription?.Dispose();
 				_subscriptionId ??= Guid.NewGuid().ToString("N");
+				_serviceUnlock?.SubscriptionStarted(_connectionId);
 				var subscriptionId = _subscriptionId;
 				bool enqueued = false;
 				_subscription = _statusSource.Subscribe(
@@ -360,6 +409,12 @@ namespace TopPos.Kiosk.AgentCommunication
 					if (entry == null) {
 						return;
 					}
+					// Pokušaj servisnog ključa koji je kiosk u međuvremenu zatvorio (istek, unos zatvoren) Agent ne proverava.
+					if (entry.ServiceUnlock is { } attempt && _serviceUnlock?.IsOpen(attempt.AttemptId) != true) {
+						_logger?.LogInformation("Agent pipe [{ConnectionId}]: pokušaj servisnog ključa {AttemptId} je zatvoren pre slanja; ne šalje se.",
+												_connectionId, attempt.AttemptId);
+						continue;
+					}
 					byte[] body = entry.Response != null
 									? AgentJson.Serialize(entry.Response)
 									: AgentJson.Serialize(new AgentEvent {
@@ -368,7 +423,8 @@ namespace TopPos.Kiosk.AgentCommunication
 										LockerId = _statusSource.LockerId,
 										ClientInstanceId = _statusSource.ClientInstanceId,
 										SubscriptionId = entry.SubscriptionId,
-										Status = _statusSource.ToContract(entry.Status!),
+										Status = entry.Status is { } status ? _statusSource.ToContract(status) : null,
+										ServiceUnlock = entry.ServiceUnlock,
 									});
 					await WriteFrameAsync(body, token).ConfigureAwait(false);
 					entry.Written?.TrySetResult(true);

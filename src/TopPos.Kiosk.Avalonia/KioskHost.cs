@@ -319,8 +319,15 @@ namespace TopPos.Kiosk.UI
 									new EndRemoteServiceHandler(remoteService),
 									new RecipientPickupHandler(recipientPickup),
 								], microsoftLogger, queries: agentQueries);
+			// Servisni ključ: dugme „Održavanje“ i komande vezane za vezu sa Agentom (ugovor ServiceUnlock.md).
+			// Bez pokrenutog kanala dugmeta nema (Agent ne može da proverava).
+			var serviceUnlock = new ServiceUnlockCoordinator(microsoftLogger);
 			StartAgentPipeServer(agentCommunication, agentChannelErrors, statusSource, agentCommands, appContext.VersionLabel ?? appContext.ApplicationVersion,
-								 microsoftLogger);
+								 microsoftLogger, serviceUnlock, appConfiguration.General.Brand);
+			if (_agentPipeServer != null) {
+				_viewModel.ConfigureServiceUnlock(serviceUnlock, (attemptId, layout)
+					=> remoteService.BeginLocalService(attemptId, layout, agentCommunication.LocalServiceIdleTimeoutSeconds));
+			}
 
 			statusSource.SetLifecycle(Agent.Contracts.KioskLifecycles.Ready);
 			microsoftLogger.LogInformation("Pokretanje: kanal ka Agentu (UI nit) {Milliseconds} ms", startupStep.ElapsedMilliseconds);
@@ -354,7 +361,8 @@ namespace TopPos.Kiosk.UI
 		/// radi dalje bez kanala — nema automatskog slabljenja zaštite.
 		/// </summary>
 		private void StartAgentPipeServer(AgentCommunicationConfiguration configuration, IReadOnlyList<string> errors, KioskStatusSource statusSource,
-										  AgentCommandDispatcher commands, string? applicationVersion, ILogger logger)
+										  AgentCommandDispatcher commands, string? applicationVersion, ILogger logger,
+										  ServiceUnlockCoordinator serviceUnlock, string? brand)
 		{
 			if (configuration.Enabled != true) {
 				logger.LogInformation("AgentCommunication: kanal ka Agentu je isključen.");
@@ -365,8 +373,8 @@ namespace TopPos.Kiosk.UI
 				return;
 			}
 			try {
-				var server = new AgentPipeServer(AgentPipeServerOptions.FromConfiguration(configuration, applicationVersion), statusSource,
-												DispatcherLivenessProbe.Create(statusSource), logger, commands);
+				var server = new AgentPipeServer(AgentPipeServerOptions.FromConfiguration(configuration, applicationVersion, brand), statusSource,
+												DispatcherLivenessProbe.Create(statusSource), logger, commands, serviceUnlock);
 				if (server.Start()) {
 					_agentPipeServer = server;
 				}

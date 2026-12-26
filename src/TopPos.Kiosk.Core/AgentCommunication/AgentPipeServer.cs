@@ -28,6 +28,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly Func<CancellationToken, Task<bool>> _uiLivenessProbe;
 		private readonly ILogger? _logger;
 		private readonly AgentCommandDispatcher? _commands;
+		private readonly ServiceUnlockCoordinator? _serviceUnlock;
 		private readonly CancellationTokenSource _cts = new();
 		private readonly object _connectionsLock = new();
 		private readonly List<AgentPipeConnection> _connections = [];
@@ -40,9 +41,11 @@ namespace TopPos.Kiosk.AgentCommunication
 		private Task? _stop;
 
 		/// <param name="commands">Komande koje menjaju stanje kioska; null = samo statusne komande.</param>
+		/// <param name="serviceUnlock">Servisni ključ (komande vezane za vezu); null = kiosk ga ne podržava.</param>
 		public AgentPipeServer(AgentPipeServerOptions options, KioskStatusSource statusSource, Func<CancellationToken, Task<bool>> uiLivenessProbe, ILogger? logger,
-								AgentCommandDispatcher? commands = null)
+								AgentCommandDispatcher? commands = null, ServiceUnlockCoordinator? serviceUnlock = null)
 		{
+			_serviceUnlock = serviceUnlock;
 			_options = options;
 			_statusSource = statusSource;
 			_uiLivenessProbe = uiLivenessProbe;
@@ -165,7 +168,8 @@ namespace TopPos.Kiosk.AgentCommunication
 						_ = channel.DisposeAsync();
 						continue;
 					}
-					var connection = new AgentPipeConnection(channel, connectionId, _options, _statusSource, _commands, _logger, token, transport.AllowedClient);
+					var connection = new AgentPipeConnection(channel, connectionId, _options, _statusSource, _commands, _logger, token, transport.AllowedClient,
+															 _serviceUnlock);
 					_connections.Add(connection);
 					_connectionTasks.Add(RunConnectionAsync(connection));
 				}

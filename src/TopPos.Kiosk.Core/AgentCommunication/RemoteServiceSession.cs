@@ -54,6 +54,9 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary>Servisna vrata (<c>Locker.ServiceDoorNumber</c>): pomoć kuriru ih ne otvara; 0 = nema ih.</summary>
 		public int ServiceDoorNumber { get; init; }
+
+		/// <summary>Samo za <see cref="RemoteServiceKinds.LocalService"/>: pokušaj servisnog ključa koji je pokrenuo sesiju.</summary>
+		public string? UnlockAttemptId { get; init; }
 	}
 
 	/// <summary>Ishod unosa koda prisustva.</summary>
@@ -208,6 +211,12 @@ namespace TopPos.Kiosk.AgentCommunication
 			_onEnded = onEnded;
 			_invalidateDoorWatcher = invalidateDoorWatcher;
 			_startedAt = _timeProvider.GetUtcNow();
+			if (options.Kind == RemoteServiceKinds.LocalService) {
+				// Serviser se prijavio servisnim ključem pre početka: nema koda prisutnosti, sesija je odmah aktivna.
+				_phase = RemoteServicePhases.Active;
+				_authenticatedAt = _startedAt;
+				_idleDeadline = _startedAt + options.IdleTimeout;
+			}
 			_modulesDown.UnionWith(options.UnavailableModulesAtStart);
 			if (options.DoorStatesBaseline is { } baseline) {
 				// Početno stanje bez čitanja: zatvorena vrata se samo pamte, ostala dobijaju upis sa vremenom tog kruga.
@@ -225,17 +234,37 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		public bool IsCourierAssist => _options.Kind == RemoteServiceKinds.CourierAssist;
 
+		/// <summary>Sesija otključana servisnim ključem (<see cref="RemoteServiceKinds.LocalService"/>).</summary>
+		public bool IsLocalService => _options.Kind == RemoteServiceKinds.LocalService;
+
+		private volatile bool _workflowEntered;
+		/// <summary>
+		/// Workflow je prihvatio sesiju (<see cref="MarkWorkflowEntered"/>). Sesija na ključ je aktivna od početka, pa portal sme
+		/// da otvara vrata tek posle ovoga (kod ostalih vrsta to čuva prijava kodom).
+		/// </summary>
+		public bool IsWorkflowEntered => _workflowEntered;
+
+		/// <summary>Poziva vlasnik sesije kad je workflow ušao u servisno stanje.</summary>
+		public void MarkWorkflowEntered() => _workflowEntered = true;
+
 		/// <summary>Početna komanda za vrstu sesije: ime zapisa sesije u dnevniku.</summary>
-		public static string StartCommandOf(string kind)
-			=> kind == RemoteServiceKinds.CourierAssist ? AgentCommands.BeginCourierAssist : AgentCommands.BeginRemoteService;
+		public static string StartCommandOf(string kind) => kind switch {
+			RemoteServiceKinds.CourierAssist => AgentCommands.BeginCourierAssist,
+			// Sesiju pokreće ishod Ok; zapis nosi kiosk-ov sessionId, ne RequestId te komande.
+			RemoteServiceKinds.LocalService => AgentCommands.ServiceUnlockResult,
+			_ => AgentCommands.BeginRemoteService,
+		};
 
 		/// <summary>Vrsta sesije po početnoj komandi (zapisi pre polja <see cref="RemoteServiceResult.Kind"/>).</summary>
-		public static string KindOf(string startCommand)
-			=> startCommand == AgentCommands.BeginCourierAssist ? RemoteServiceKinds.CourierAssist : RemoteServiceKinds.RemoteService;
+		public static string KindOf(string startCommand) => startCommand switch {
+			AgentCommands.BeginCourierAssist => RemoteServiceKinds.CourierAssist,
+			AgentCommands.ServiceUnlockResult => RemoteServiceKinds.LocalService,
+			_ => RemoteServiceKinds.RemoteService,
+		};
 
 		/// <summary>Početna komanda sesije (<see cref="AgentCommands.BeginRemoteService"/> ili <see cref="AgentCommands.BeginCourierAssist"/>).</summary>
 		public static bool IsStartCommand(string command)
-			=> command is AgentCommands.BeginRemoteService or AgentCommands.BeginCourierAssist;
+			=> command is AgentCommands.BeginRemoteService or AgentCommands.BeginCourierAssist or AgentCommands.ServiceUnlockResult;
 
 		public IReadOnlyList<LayoutBox> Layout => _options.Layout;
 
@@ -347,8 +376,10 @@ namespace TopPos.Kiosk.AgentCommunication
 					? $"početno stanje vrata od {at:HH:mm:ss}, nisu zatvorena [{string.Join(", ", _doorStates.Select(d => $"{d.DoorNumber} {d.State}"))}]"
 					: "početno stanje vrata nepoznato";
 			}
-			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: početak ({Kind}), čeka se prijava " +
-									$"(kod {_options.PresenceCode}, rok {RemoteServiceLimits.AuthTimeoutSeconds} s); " +
+			var login = IsLocalService
+				? $"otključana servisnim ključem (pokušaj {_options.UnlockAttemptId}, raspored {(_options.Layout.Count > 0 ? $"{_options.Layout.Count} poz." : "nema — unos broja vrata")})"
+				: $"čeka se prijava (kod {_options.PresenceCode}, rok {RemoteServiceLimits.AuthTimeoutSeconds} s)";
+			_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: početak ({Kind}), {login}; " +
 									$"rok neaktivnosti {_options.IdleTimeout.TotalSeconds:0} s, vrata {LockerBoxCount}, " +
 									$"izbačena iz rasporeda [{string.Join(", ", _options.IgnoredDoors)}], " +
 									$"nedostupni moduli [{string.Join(", ", _options.UnavailableModulesAtStart)}], {baseline}" +
@@ -1186,6 +1217,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			AuthenticatedAtUtc = _authenticatedAt,
 			EndedAtUtc = _endedAt,
 			FailedAuthAttempts = _failedAuthAttempts,
+			UnlockAttemptId = _options.UnlockAttemptId,
 			IgnoredDoors = [.. _options.IgnoredDoors],
 			UnavailableModulesAtStart = [.. _options.UnavailableModulesAtStart],
 			DoorsNotClosed = _doorsNotClosed == null ? null : [.. _doorsNotClosed],
@@ -1248,6 +1280,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				AuthenticatedAtUtc = full.AuthenticatedAtUtc,
 				EndedAtUtc = full.EndedAtUtc,
 				FailedAuthAttempts = full.FailedAuthAttempts,
+				UnlockAttemptId = full.UnlockAttemptId,
 				IgnoredDoors = full.IgnoredDoors,
 				UnavailableModulesAtStart = full.UnavailableModulesAtStart,
 				DoorsNotClosed = full.DoorsNotClosed,

@@ -2,6 +2,8 @@ using System.Windows.Input;
 using Flatsoft.Common;
 using Flatsoft.Common.UI;
 using Microsoft.Extensions.Logging;
+using TopPos.Agent.Contracts;
+using TopPos.Kiosk.AgentCommunication;
 
 namespace TopPos.Kiosk.ViewModels
 {
@@ -11,6 +13,9 @@ namespace TopPos.Kiosk.ViewModels
 	/// cage-om drugi prozor nije pouzdan). Zato su zatvaranje i otkazivanje provera ovde (v2: u prozoru), a vlasnik čeka
 	/// <see cref="Closed"/> umesto <c>ShowDialog</c>. Verzija i git hash dolaze iz <see cref="ApplicationContext"/> (v2: čitanje
 	/// <c>paketomat.ver</c> i <c>App.ApplicationContext</c>).
+	///
+	/// v4: dugme „Održavanje“ i unos servisnog ključa (ugovor ServiceUnlock.md, 25.12.2026). Ključ proverava Agent; posle
+	/// <see cref="ServiceUnlockResults.Ok"/> sloj se zatvara sa <see cref="UnlockOutcome"/>, a vlasnik pokreće servisnu sesiju.
 	/// </summary>
 	public class DeviceStatusViewModel : ViewModelBase
 	{
@@ -20,6 +25,17 @@ namespace TopPos.Kiosk.ViewModels
 		// Zatvaranje otkazuje provere. CTS se ne uklanja: provera može i dalje da čita token (v2 DeviceStatusWindow.OnClosed).
 		private readonly CancellationTokenSource _ctsChecks = new();
 		private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		private readonly ServiceUnlockCoordinator? _serviceUnlock;
+		private CancellationTokenSource? _ctsUnlock;
+		// Zatvaranje unosa ili sloja i prihvatanje ishoda Ok se isključuju (UI nit i nastavak pokušaja): pobeđuje prvi.
+		private readonly Lock _unlockGate = new();
+		private bool _isUnlockEntryActive;
+		private bool _isUnlockChecking;
+		// Pokušaj je u toku dok se njegov ishod ne obradi: promena dostupnosti tada ne zatvara unos (ishod nosi svoju poruku).
+		private volatile bool _submitInFlight;
+		private bool _canStartMaintenance;
+		private string? _maintenanceInfo;
+		private string? _unlockMessage;
 
 		private string? _currentTime;
 		private string? _appVersion;
@@ -32,7 +48,8 @@ namespace TopPos.Kiosk.ViewModels
 									IPosClient? posClient,
 									ApplicationContext? applicationContext,
 									LanguageManager languageManager,
-									ILogger? logger)
+									ILogger? logger,
+									ServiceUnlockCoordinator? serviceUnlock = null)
 			: base(languageManager, logger)
 		{
 			_barcodeScannerClient = barcodeScannerClient;
@@ -40,6 +57,177 @@ namespace TopPos.Kiosk.ViewModels
 			_versionLabel = applicationContext?.VersionLabel;
 			this.BuildId = applicationContext?.GitHash ?? string.Empty;
 			this.CloseCommand = new RelayCommand(_ => Close());
+			_serviceUnlock = serviceUnlock;
+			this.UnlockKeypad = new NumericKeypadViewModel(languageManager, "DeviceStatus.Unlock.Placeholder") {
+				RequiredCodeLength = ServiceUnlockLimits.CodeLength,
+				MaximumCodeLength = ServiceUnlockLimits.CodeLength,
+				HandleCodeConfirmed = SubmitUnlockAsync,
+			};
+			this.MaintenanceCommand = new RelayCommand(_ => OpenUnlockEntry());
+			this.CancelUnlockCommand = new RelayCommand(_ => CloseUnlockEntry(message: null));
+			if (serviceUnlock != null) {
+				serviceUnlock.AvailabilityChanged += OnAvailabilityChanged;
+				RefreshAvailability();
+			}
+		}
+
+		/// <summary>Kiosk podržava servisni ključ (kanal ka Agentu postoji).</summary>
+		public bool IsMaintenanceVisible => _serviceUnlock != null;
+
+		/// <summary>„Održavanje“ je dostupno: Agent javlja da može da proverava, bez pauze i bez otvorenog unosa.</summary>
+		public bool CanStartMaintenance {
+			get => _canStartMaintenance;
+			private set => SetProperty(ref _canStartMaintenance, value);
+		}
+
+		/// <summary>Razlog kad dugme nije dostupno zbog pauze („do hh:mm“); inače null.</summary>
+		public string? MaintenanceInfo {
+			get => _maintenanceInfo;
+			private set => SetProperty(ref _maintenanceInfo, value);
+		}
+
+		/// <summary>Unos ključa je otvoren (umesto spiska uređaja).</summary>
+		public bool IsUnlockEntryActive {
+			get => _isUnlockEntryActive;
+			private set {
+				if (SetProperty(ref _isUnlockEntryActive, value)) {
+					OnPropertyChanged(nameof(IsDeviceListVisible));
+				}
+			}
+		}
+
+		public bool IsDeviceListVisible => !_isUnlockEntryActive;
+
+		/// <summary>Ključ je poslat Agentu i čeka se ishod; tastatura je zaključana.</summary>
+		public bool IsUnlockChecking {
+			get => _isUnlockChecking;
+			private set {
+				if (SetProperty(ref _isUnlockChecking, value)) {
+					OnPropertyChanged(nameof(CanEditUnlockCode));
+				}
+			}
+		}
+
+		public bool CanEditUnlockCode => !_isUnlockChecking;
+
+		/// <summary>Poruka ishoda na unosu ili na spisku uređaja („Pogrešan ključ“, „Provera trenutno nije moguća“).</summary>
+		public string? UnlockMessage {
+			get => _unlockMessage;
+			private set => SetProperty(ref _unlockMessage, value);
+		}
+
+		public NumericKeypadViewModel UnlockKeypad { get; }
+
+		/// <summary>Dugme „Održavanje“.</summary>
+		public ICommand MaintenanceCommand { get; }
+
+		/// <summary>Dugme „Nazad“ na unosu ključa.</summary>
+		public ICommand CancelUnlockCommand { get; }
+
+		/// <summary>Ishod <see cref="ServiceUnlockResults.Ok"/> sa kojim je sloj zatvoren; vlasnik pokreće sesiju i javlja ishod.</summary>
+		public ServiceUnlockOutcome? UnlockOutcome { get; private set; }
+
+		private void OnAvailabilityChanged() => RefreshAvailability();
+
+		private void RefreshAvailability()
+		{
+			if (_serviceUnlock == null) {
+				return;
+			}
+			var availability = _serviceUnlock.Availability;
+			this.CanStartMaintenance = availability.Available && !_isUnlockEntryActive;
+			this.MaintenanceInfo = availability.CooldownUntilUtc is { } until
+				? this["DeviceStatus.Unlock.Cooldown"].Replace("%s", until.ToLocalTime().ToString("HH:mm"))
+				: null;
+			// Agent je u međuvremenu javio da provera nije moguća: otvoren unos bez pokušaja se zatvara.
+			if (_isUnlockEntryActive && !_submitInFlight && !availability.Available) {
+				CloseUnlockEntry(availability.CooldownUntilUtc != null ? null : this["DeviceStatus.Unlock.Unavailable"]);
+			}
+		}
+
+		private void OpenUnlockEntry()
+		{
+			if (_serviceUnlock == null || !_serviceUnlock.Availability.Available) {
+				return;
+			}
+			_logger?.LogInformation($"{nameof(DeviceStatusViewModel)}: otvoren unos servisnog ključa.");
+			_ctsUnlock = new CancellationTokenSource();
+			this.UnlockKeypad.Clear();
+			this.UnlockMessage = null;
+			this.IsUnlockEntryActive = true;
+			RefreshAvailability();
+		}
+
+		// Zatvara unos (i pokušaj koji čeka); poruka ostaje na spisku uređaja.
+		private void CloseUnlockEntry(string? message)
+		{
+			lock (_unlockGate) {
+				if (this.UnlockOutcome != null) {
+					return;     // Ok je već prihvaćen: sloj se zatvara i sesija počinje
+				}
+				_ctsUnlock?.Cancel();
+				_ctsUnlock = null;
+			}
+			this.UnlockKeypad.Clear();
+			this.UnlockMessage = message;
+			this.IsUnlockEntryActive = false;
+			RefreshAvailability();
+		}
+
+		private async ValueTask<bool> SubmitUnlockAsync(string code)
+		{
+			if (_serviceUnlock == null || _isUnlockChecking || code.Length != ServiceUnlockLimits.CodeLength || _ctsUnlock is not { } cts) {
+				return false;
+			}
+			_submitInFlight = true;
+			try {
+				return await SubmitUnlockCoreAsync(code, cts).ConfigureAwait(false);
+			}
+			finally {
+				_submitInFlight = false;
+			}
+		}
+
+		private async ValueTask<bool> SubmitUnlockCoreAsync(string code, CancellationTokenSource cts)
+		{
+			this.IsUnlockChecking = true;
+			this.UnlockMessage = this["DeviceStatus.Unlock.Checking"];
+			ServiceUnlockOutcome outcome;
+			try {
+				outcome = await _serviceUnlock!.SubmitAsync(code, cts.Token).ConfigureAwait(false);
+			}
+			finally {
+				this.IsUnlockChecking = false;
+			}
+			switch (outcome.Result) {
+				case ServiceUnlockResults.Ok:
+					bool accepted;
+					lock (_unlockGate) {
+						accepted = !cts.IsCancellationRequested && !_closed.Task.IsCompleted;
+						if (accepted) {
+							this.UnlockOutcome = outcome;
+						}
+					}
+					if (!accepted) {
+						outcome.Decline(new(AgentResultCodes.NotReady, "Unos ključa je zatvoren; servisna sesija nije počela."));
+						return false;
+					}
+					Close();
+					return true;
+				case ServiceUnlockResults.Wrong when outcome.CooldownUntilUtc == null:
+					this.UnlockKeypad.Clear();
+					this.UnlockMessage = this["DeviceStatus.Unlock.Wrong"];
+					return false;
+				case ServiceUnlockResults.Wrong:
+				case ServiceUnlockResults.Cooldown:
+					CloseUnlockEntry(this["DeviceStatus.Unlock.TooMany"]);
+					return false;
+				case ServiceUnlockOutcome.Closed:
+					return false;
+				default:
+					CloseUnlockEntry(this["DeviceStatus.Unlock.Unavailable"]);
+					return false;
+			}
 		}
 
 		/// <summary>Pauza pre provere (v2: 2 s), da se vidi da provera traje; testovi je skraćuju.</summary>
@@ -95,9 +283,20 @@ namespace TopPos.Kiosk.ViewModels
 		/// <summary>Zatvaranje (dugme ili gašenje programa): otkazuje provere koje još rade. Idempotentno.</summary>
 		public void Close()
 		{
+			if (_serviceUnlock != null) {
+				_serviceUnlock.AvailabilityChanged -= OnAvailabilityChanged;
+			}
+			// Unos koji čeka ishod se zatvara (pokušaj bez dejstva), osim kad se sloj zatvara baš zbog ishoda Ok. Sloj je zatvoren
+			// (Closed) pod istim lock-om, pa kasniji Ok vidi zatvaranje i odbija se.
+			lock (_unlockGate) {
+				if (this.UnlockOutcome == null) {
+					_ctsUnlock?.Cancel();
+				}
+				_closed.TrySetResult();
+			}
 			_ctsChecks.Cancel();
 			StopTrackingLanguage();
-			_closed.TrySetResult();
+			this.UnlockKeypad.Detach();
 		}
 
 		/// <summary>Pokreće provere skenera i POS-a; vraćeni Task se završava kad se obe završe ili otkažu.</summary>

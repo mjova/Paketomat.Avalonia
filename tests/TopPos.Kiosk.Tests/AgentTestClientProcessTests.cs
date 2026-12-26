@@ -47,6 +47,36 @@ namespace TopPos.Kiosk.Tests
 			}
 		}
 
+		/// <summary>
+		/// <c>--service-unlock</c>: klijent kao Agent javlja Available, odgovara Wrong na pogrešan ključ i Ok (uz raspored) na
+		/// zadati, pa čeka odgovor na Ok — on stiže tek kad kiosk javi ishod početka sesije.
+		/// </summary>
+		[Fact]
+		public async Task Service_unlock_answers_wrong_then_ok_with_layout()
+		{
+			var address = Address;
+			using var unlock = new ServiceUnlockCoordinator(logger: null);
+			await using var server = StartServer(address, unlock);
+			var client = RunClientAsync([OperatingSystem.IsWindows() ? "--pipe" : "--socket", address, "--service-unlock", "12345678", "30",
+										 "--layout-text", "1;S;1;1|2;M;1;2", "--print-result"]);
+			var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+			while (!unlock.Availability.Available) {
+				Assert.True(DateTime.UtcNow < deadline && !client.IsCompleted, client.IsCompleted ? (await client).Output : "Available nije stiglo");
+				await Task.Delay(50);
+			}
+
+			Assert.Equal(ServiceUnlockResults.Wrong, (await unlock.SubmitAsync("11111111")).Result);
+			var ok = await unlock.SubmitAsync("12345678");
+			Assert.True(ok.IsOk);
+			Assert.Equal([1, 2], ok.Layout!.Select(b => b.DoorNumber));
+			ok.CompleteStart(new AgentCommandResult(AgentResultCodes.Completed, "počela"));
+
+			var (exitCode, output) = await client;
+			Assert.True(exitCode == 0, output);
+			Assert.Matches("11111111.*Wrong", output);	// ispis na Windows-u nije UTF-8 (navodnici)
+			Assert.Contains("RESULT {", output);
+		}
+
 		[Fact]
 		public async Task Rejected_command_gives_exit_code_5()
 		{
@@ -124,14 +154,14 @@ namespace TopPos.Kiosk.Tests
 			};
 
 		// Server kanala i izjava ovog procesa u status.lock, kao kiosk (StatusSemaphore piše isto što i u aplikaciji).
-		private AgentPipeServer StartServer(string address)
+		private AgentPipeServer StartServer(string address, ServiceUnlockCoordinator? serviceUnlock = null)
 		{
 			var source = new KioskStatusSource("112", logger: null);
 			source.SetLifecycle(KioskLifecycles.Ready);
 			source.SetOperational(true);
 			source.SetWorkflowState(WorkflowState.Start);
 			var server = new AgentPipeServer(new AgentPipeServerOptions { PipeName = address, SocketPath = address, AllowCurrentUser = true },
-											source, _ => Task.FromResult(true), logger: null);
+											source, _ => Task.FromResult(true), logger: null, serviceUnlock: serviceUnlock);
 			Assert.True(server.Start());
 			WriteDeclaration(OperatingSystem.IsWindows() ? new AgentChannelAddress(address, null) : new AgentChannelAddress(null, address));
 			return server;

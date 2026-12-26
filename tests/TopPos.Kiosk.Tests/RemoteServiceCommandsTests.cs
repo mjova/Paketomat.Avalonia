@@ -353,6 +353,123 @@ namespace TopPos.Kiosk.Tests
 
 		// ─── BeginCourierAssist ────────────────────────────────────────────────────
 
+		// ─── LocalService (servisni ključ) ─────────────────────────────────────
+
+		private static async Task<AgentCommandResult> BeginLocal(Kiosk k, List<LayoutBox>? layout = null, string attemptId = "a1", int idle = 600)
+		{
+			var result = k.Manager.BeginLocalService(attemptId, layout, idle);
+			return result.Pending is { } pending ? await pending.WaitAsync(__wait) : result;
+		}
+
+		[Fact]
+		public async Task Local_service_starts_active_without_presence_code_and_is_read_like_a_remote_session()
+		{
+			var k = await StartKiosk();
+
+			var started = await BeginLocal(k, attemptId: "attempt-1");
+
+			Assert.Equal(AgentResultCodes.Completed, started.ResultCode);
+			var result = Read<RemoteServiceResult>(started);
+			Assert.Equal(RemoteServiceKinds.LocalService, result.Kind);
+			Assert.Equal(RemoteServicePhases.Active, result.Phase);
+			Assert.Equal(result.StartedAtUtc, result.AuthenticatedAtUtc);
+			Assert.Equal(0, result.FailedAuthAttempts);
+			Assert.Equal("attempt-1", result.UnlockAttemptId);
+			Assert.True(Guid.TryParse(result.SessionId, out _));
+			Assert.Equal(S.RemoteService, k.M.State);
+			Assert.Equal(RemoteServiceKinds.LocalService, k.Status.Current.Activity);
+			Assert.Equal(result.SessionId, k.Status.Current.ActiveOperationId);
+			Assert.True(k.Manager.Current!.IsLocalService);
+			Assert.Empty(k.Manager.Current.Layout);
+
+			// Portal otvara i završava kao u daljinskom servisu.
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(k.Open(result.SessionId, [5]))).ResultCode);
+			await WaitUntilAsync(() => !k.Manager.Current!.IsOpening);
+			var live = Read<RemoteServiceResult>(await k.Send(k.Result(result.SessionId, afterSequence: 0)));
+			Assert.Equal("attempt-1", live.UnlockAttemptId);
+			Assert.Equal([5], live.Openings.Select(o => o.DoorNumber));
+
+			var end = await k.Send(k.End(result.SessionId));
+			Assert.Equal(RemoteServiceEndModes.PortalConfirmed, Read<RemoteServiceResult>(end).EndMode);
+			await WaitUntilAsync(() => k.C.Owner == null && k.M.State == S.Start);
+			Assert.True(k.Journal.TryGet(result.SessionId, out var record));
+			Assert.Equal(AgentCommands.ServiceUnlockResult, record.Command);
+			var stored = Read<RemoteServiceResult>(await k.Send(k.Result(result.SessionId)));
+			Assert.Equal(RemoteServiceKinds.LocalService, stored.Kind);
+			Assert.Equal("attempt-1", stored.UnlockAttemptId);
+		}
+
+		[Fact]
+		public async Task Local_service_keeps_valid_layout_and_drops_invalid_one()
+		{
+			var k = await StartKiosk();
+			var layout = Layout(16);
+			layout.Add(new LayoutBox { DoorNumber = 30, Size = BoxSizes.S, Column = 3, Row = 1 });
+
+			var withLayout = Read<RemoteServiceResult>(await BeginLocal(k, layout));
+			Assert.Equal(16, k.Manager.Current!.Layout.Count);
+			Assert.Equal([30], withLayout.IgnoredDoors);
+			await k.Send(k.End(withLayout.SessionId));
+			await WaitUntilAsync(() => k.C.Owner == null && k.M.State == S.Start);
+
+			// Dvaput ista vrata: raspored nije ispravan, sesija ipak počinje, sa unosom broja vrata.
+			List<LayoutBox> invalid = [new() { DoorNumber = 1, Size = BoxSizes.S, Column = 1, Row = 1 }, new() { DoorNumber = 1, Size = BoxSizes.S, Column = 1, Row = 2 }];
+			var started = await BeginLocal(k, invalid);
+			Assert.Equal(AgentResultCodes.Completed, started.ResultCode);
+			Assert.Empty(k.Manager.Current!.Layout);
+			Assert.Empty(Read<RemoteServiceResult>(started).IgnoredDoors);
+		}
+
+		[Fact]
+		public async Task Local_service_is_busy_while_another_session_runs_and_idle_is_clamped()
+		{
+			var k = await StartKiosk();
+			await k.BeginActive();
+
+			Assert.Equal(AgentResultCodes.Busy, (await BeginLocal(k)).ResultCode);
+
+			var k2 = await StartKiosk();
+			Assert.Equal(AgentResultCodes.Completed, (await BeginLocal(k2, idle: 5)).ResultCode);
+			Assert.Equal(TimeSpan.FromSeconds(RemoteServiceLimits.MinIdleTimeoutSeconds), k2.Manager.Current!.IdleDeadline - k2.Time.Now);
+		}
+
+		/// <summary>
+		/// Sesija na ključ je aktivna od početka: dok workflow ne prihvati početak, portal ne otvara (Codex 26.12.2026). Odbijen
+		/// početak ne dira kontroler.
+		/// </summary>
+		[Fact]
+		public async Task Local_service_portal_cannot_open_before_workflow_accepts_it()
+		{
+			var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var k = await StartKiosk(wrapHost: host => new GatedHost(new RefusingHost(host), held, gate.Task));
+
+			var begin = k.Manager.BeginLocalService("attempt-2", layout: null, 600);
+			await held.Task.WaitAsync(__wait);
+			var sessionId = k.Status.Current.ActiveOperationId!;
+			Assert.Equal(AgentResultCodes.NotReady, (await k.Send(k.Open(sessionId, [5]))).ResultCode);
+			gate.TrySetResult();
+
+			Assert.Equal(AgentResultCodes.Busy, (await begin.Pending!.WaitAsync(__wait)).ResultCode);
+			Assert.Empty(k.Controller.Opened);
+		}
+
+		[Fact]
+		public async Task Local_service_interrupted_by_restart_is_closed_on_next_start()
+		{
+			var k = await StartKiosk();
+			var sessionId = Read<RemoteServiceResult>(await BeginLocal(k, attemptId: "attempt-9")).SessionId;
+
+			var reloaded = new AgentOperationJournal(JournalFolder, logger: null, k.Time);
+			reloaded.Initialize(RemoteServiceManager.Recoverers);
+
+			Assert.True(reloaded.TryGet(sessionId, out var record));
+			var recovered = record.Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!;
+			Assert.Equal(RemoteServiceEndModes.ProcessRestart, recovered.EndMode);
+			Assert.Equal(RemoteServiceKinds.LocalService, recovered.Kind);
+			Assert.Equal("attempt-9", recovered.UnlockAttemptId);
+		}
+
 		[Fact]
 		public async Task Courier_assist_enters_the_session_as_Agent_with_its_activity_and_kind_in_every_result()
 		{

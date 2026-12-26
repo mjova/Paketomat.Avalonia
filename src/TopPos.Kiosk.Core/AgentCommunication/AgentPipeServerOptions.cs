@@ -43,7 +43,10 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		public string? ApplicationVersion { get; init; }
 
-		public static AgentPipeServerOptions FromConfiguration(AgentCommunicationConfiguration configuration, string? applicationVersion) => new() {
+		/// <summary><c>General.Brand</c> za <see cref="ServerHello.Brand"/>.</summary>
+		public string? Brand { get; init; }
+
+		public static AgentPipeServerOptions FromConfiguration(AgentCommunicationConfiguration configuration, string? applicationVersion, string? brand = null) => new() {
 			PipeName = configuration.PipeName,
 			SocketPath = configuration.SocketPath,
 			MaxMessageBytes = configuration.MaxMessageBytes,
@@ -53,6 +56,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			WriteTimeout = TimeSpan.FromMilliseconds(configuration.WriteTimeoutInMilliseconds),
 			MaxPendingResponses = configuration.MaxPendingResponses,
 			ApplicationVersion = applicationVersion,
+			Brand = brand,
 		};
 
 		/// <summary>v4: opcije transporta (bafer pipe-a za bar jednu celu poruku sa zaglavljem).</summary>

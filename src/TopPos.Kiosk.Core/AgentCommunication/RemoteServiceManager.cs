@@ -106,6 +106,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			= new Dictionary<string, Func<AgentOperationRecord, AgentOperationRecord>> {
 				[AgentCommands.BeginRemoteService] = RemoteServiceSession.RecoverSessionRecord,
 				[AgentCommands.BeginCourierAssist] = RemoteServiceSession.RecoverSessionRecord,
+				[AgentCommands.ServiceUnlockResult] = RemoteServiceSession.RecoverSessionRecord,
 			};
 
 		/// <summary>Sesija koja traje (i dok se završava), ili null.</summary>
@@ -180,6 +181,30 @@ namespace TopPos.Kiosk.AgentCommunication
 			return BeginSession(RemoteServiceKinds.CourierAssist, sessionId, payload.PresenceCode, payload.IdleTimeoutSeconds, [], [], fingerprint);
 		}
 
+		/// <summary>
+		/// Servisna sesija otključana servisnim ključem (<see cref="RemoteServiceKinds.LocalService"/>, posle
+		/// <see cref="ServiceUnlockResults.Ok"/>): <c>sessionId</c> pravi kiosk, bez koda prisutnosti. Raspored prolazi istu proveru
+		/// kao kod <see cref="Begin"/>; bez njega (ili neispravan) ekran nudi unos broja vrata. Ishod je odgovor Agentu na
+		/// <see cref="AgentCommands.ServiceUnlockResult"/>. Poziva se van lock-a dispatcher-a: sudija između istovremenih
+		/// početaka je rezervacija kiosk-a.
+		/// </summary>
+		public AgentCommandResult BeginLocalService(string unlockAttemptId, IReadOnlyList<LayoutBox>? layout, int idleTimeoutSeconds)
+		{
+			if (KioskReadiness.Rejection(_status.Current) is { } rejection) {
+				return rejection;
+			}
+			List<LayoutBox> kept = [];
+			List<int> ignoredDoors = [];
+			if (layout is { Count: > 0 } && ValidateLayout(layout, _settings.LockerBoxCount, out kept, out ignoredDoors) is { } layoutError) {
+				_logger?.LogWarning($"{nameof(RemoteServiceManager)}: raspored uz servisni ključ (pokušaj {unlockAttemptId}) nije ispravan ({layoutError}); ekran nudi unos broja vrata.");
+				kept = [];
+				ignoredDoors = [];
+			}
+			var idle = Math.Clamp(idleTimeoutSeconds, RemoteServiceLimits.MinIdleTimeoutSeconds, RemoteServiceLimits.MaxIdleTimeoutSeconds);
+			return BeginSession(RemoteServiceKinds.LocalService, Guid.NewGuid().ToString(), "", idle, kept, ignoredDoors,
+								fingerprint: $"ključ, pokušaj {unlockAttemptId}", unlockAttemptId);
+		}
+
 		/// <summary>Otisak sadržaja za log i dnevnik: kod samo kao heš (dnevnik ne čuva kod).</summary>
 		public static string DescribeBegin(BeginCourierAssistPayload payload)
 			=> $"idle={payload.IdleTimeoutSeconds} s, kod={Hash(payload.PresenceCode)}";
@@ -187,7 +212,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		// Rezervacija kiosk-a je jedini sudija između istovremenih početaka (servisna sesija, pomoć kuriru, preuzimanje): prvi
 		// dobija kiosk, ostali Busy.
 		private AgentCommandResult BeginSession(string kind, string sessionId, string presenceCode, int idleTimeoutSeconds,
-												IReadOnlyList<LayoutBox> layout, IReadOnlyList<int> ignoredDoors, string fingerprint)
+												IReadOnlyList<LayoutBox> layout, IReadOnlyList<int> ignoredDoors, string fingerprint,
+												string? unlockAttemptId = null)
 		{
 			var lease = _host.TryReserve($"Agent {RemoteServiceSession.StartCommandOf(kind)} ({sessionId})");
 			if (lease == null) {
@@ -211,6 +237,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				DoorStatesBaseline = _host.GetDoorStates(),
 				DoorScanInterval = _settings.DoorScanInterval,
 				ServiceDoorNumber = _settings.ServiceDoorNumber,
+				UnlockAttemptId = unlockAttemptId,
 			};
 			var session = new RemoteServiceSession(options, _controller, _journal, _status, _logger, _timeProvider,
 													_host.PauseDoorWatcherAsync, _delay, onEnded: ended => OnEnded(ended, lease),
@@ -283,6 +310,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				bool saved = await session.AbortStartAsync((busy.ResultCode, busy.Message!), (failed.ResultCode, failed.Message!)).ConfigureAwait(false);
 				return saved ? busy : failed;
 			}
+			session.MarkWorkflowEntered();
 			session.StartDoorScan();
 			var result = session.GetResult();
 			var notes = new List<string>();
@@ -292,7 +320,9 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (result.IgnoredDoors.Count > 0) {
 				notes.Add($"vrata kojih na kiosku nema (izbačena iz rasporeda): {string.Join(", ", result.IgnoredDoors)}");
 			}
-			var started = session.IsCourierAssist ? "Pomoć kuriru je počela; čeka se prijava kurira" : "Servisna sesija je počela; čeka se prijava servisera";
+			var started = session.IsCourierAssist ? "Pomoć kuriru je počela; čeka se prijava kurira"
+						: session.IsLocalService ? "Servisna sesija otključana ključem je počela"
+						: "Servisna sesija je počela; čeka se prijava servisera";
 			return Completed(result, notes.Count == 0 ? $"{started}." : $"{started} ({string.Join("; ", notes)}).");
 		}
 
@@ -333,6 +363,10 @@ namespace TopPos.Kiosk.AgentCommunication
 					return new(rejection.ResultCode, rejection.Message);
 				}
 				return new(AgentResultCodes.NoServiceSession, "Servisna sesija ne postoji ili je završena.");
+			}
+			if (session.IsLocalService && !session.IsWorkflowEntered) {
+				// Sesija na ključ je aktivna od početka; dok workflow ne prihvati početak (može da ga odbije), kontroler se ne dira.
+				return new(AgentResultCodes.NotReady, "Servisna sesija još počinje.");
 			}
 			var start = session.StartOpenDoorsAsync(payload.DoorNumbers, payload.All, DoorOpenSources.Portal, requestId, fingerprint);
 			return AgentCommandResult.Deferred(MapOpenDoorsStart(session, requestId, start));
@@ -419,6 +453,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			switch (record.Command) {
 				case AgentCommands.BeginRemoteService:
 				case AgentCommands.BeginCourierAssist:
+				case AgentCommands.ServiceUnlockResult:
 					if (Find(requestId) is { } live) {
 						return new(AgentResultCodes.InProgress, null) { Result = ToResult(live.GetResult(afterSequence, includeDoorStates)) };
 					}

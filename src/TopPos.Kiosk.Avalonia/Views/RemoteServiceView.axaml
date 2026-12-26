@@ -127,7 +127,25 @@
 				</Grid>
 			</Border>
 
-			<Viewbox Stretch="Uniform" Margin="12">
+			<!-- Servisna sesija na ključ bez rasporeda: broj vrata na tastaturi i ishod poslednjeg otvaranja -->
+			<Grid ColumnDefinitions="*,*" IsVisible="{Binding IsDoorEntry}">
+				<StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="32" Spacing="16">
+					<TextBlock Classes="text" Text="{Binding [RemoteServicePage.DoorEntry.NoLayout]}" TextWrapping="Wrap" FontWeight="Bold"
+							   HorizontalAlignment="Center" TextAlignment="Center"
+							   AutomationProperties.AutomationId="RemoteServicePage.DoorEntry.NoLayout"/>
+					<TextBlock Classes="text" Text="{Binding [RemoteServicePage.DoorEntry.Instructions]}" TextWrapping="Wrap"
+							   HorizontalAlignment="Center" TextAlignment="Center"/>
+					<TextBlock Classes="lastOpening" Classes.failed="{Binding LastOpeningFailed}" Text="{Binding LastOpeningText}"
+							   AutomationProperties.AutomationId="RemoteServicePage.DoorEntry.LastOpening"/>
+				</StackPanel>
+				<Viewbox Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Center" Margin="32">
+					<Panel IsEnabled="{Binding CanOpen}">
+						<c:NumericKeypad DataContext="{Binding DoorKeypad}" AutomationProperties.AutomationId="RemoteServicePage.DoorEntry.Keypad"/>
+					</Panel>
+				</Viewbox>
+			</Grid>
+
+			<Viewbox Stretch="Uniform" Margin="12" IsVisible="{Binding IsLayoutVisible}">
 				<Panel Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}">
 					<!-- Dugme iznad vertikale: otvara sva vrata te vertikale, jedna po jedna (kao u TopPos.Technician) -->
 					<ItemsControl Classes="columns" ItemsSource="{Binding Columns}">

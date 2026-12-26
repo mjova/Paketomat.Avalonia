@@ -51,6 +51,8 @@ namespace TopPos.Kiosk.ViewModels
 								MaximumCodeLength = CourierAssistLimits.PresenceCodeLength,
 							};
 			_keypad = _serviceKeypad;
+			// Servisna sesija na ključ bez rasporeda: broj vrata na tastaturi (ugovor ServiceUnlock.md, mogućnost (c)).
+			this.DoorKeypad = new NumericKeypadViewModel(langManager, "RemoteServicePage.DoorEntry.Placeholder");
 			this.OpenAllCommand = AsyncCommand.Create(() => OpenAsync(null, all: true));
 			this.EndCommand = AsyncCommand.Create(EndAsync);
 		}
@@ -77,8 +79,35 @@ namespace TopPos.Kiosk.ViewModels
 			}
 		}
 
+		private bool _isLocalService;
+		/// <summary>Sesija otključana servisnim ključem (<see cref="RemoteServiceKinds.LocalService"/>).</summary>
+		public bool IsLocalService {
+			get => _isLocalService;
+			private set {
+				if (SetProperty(ref _isLocalService, value)) {
+					OnPropertyChanged(nameof(ActiveTitle));
+				}
+			}
+		}
+
+		private bool _isDoorEntry;
+		/// <summary>Sesija na ključ bez rasporeda: umesto crteža unos broja vrata.</summary>
+		public bool IsDoorEntry {
+			get => _isDoorEntry;
+			private set {
+				if (SetProperty(ref _isDoorEntry, value)) {
+					OnPropertyChanged(nameof(IsLayoutVisible));
+				}
+			}
+		}
+
+		public bool IsLayoutVisible => !_isDoorEntry;
+
+		/// <summary>Tastatura za broj vrata (<see cref="IsDoorEntry"/>).</summary>
+		public NumericKeypadViewModel DoorKeypad { get; }
+
 		/// <summary>Naslov posle prijave servisera, sa brojem paketomata.</summary>
-		public string ActiveTitle => this["RemoteServicePage.ActiveTitle"].Replace("%s", _lockerId);
+		public string ActiveTitle => this[_isLocalService ? "RemoteServicePage.LocalTitle" : "RemoteServicePage.ActiveTitle"].Replace("%s", _lockerId);
 
 		/// <summary>Pomoć kuriru posle prijave: operater otvara vrata iz portala.</summary>
 		public string CourierTitle => this["RemoteServicePage.Courier.ActiveTitle"];
@@ -223,6 +252,10 @@ namespace TopPos.Kiosk.ViewModels
 			_session = session;
 			_endConfirmPending = false;
 			this.IsCourierAssist = session.IsCourierAssist;
+			this.IsLocalService = session.IsLocalService;
+			this.IsDoorEntry = session.IsLocalService && session.Layout.Count == 0;
+			// Jedna cifra više od najvećeg broja vrata: predugačak unos se odbija ceo, ne skraćuje (100 ne sme da postane 10).
+			this.DoorKeypad.MaximumCodeLength = $"{session.LockerBoxCount}".Length + 1;
 			this.Keypad = session.IsCourierAssist ? _courierKeypad : _serviceKeypad;
 			BuildLayout(session);
 			this.NoticeText = null;
@@ -236,6 +269,8 @@ namespace TopPos.Kiosk.ViewModels
 			_barcodeScannerClient.ProcessBarcode = this.HandleScannedBarcode;
 			this.Keypad.HandleCodeConfirmed = this.HandleCodeConfirmed;
 			this.Keypad.Clear();
+			this.DoorKeypad.HandleCodeConfirmed = this.HandleDoorEntered;
+			this.DoorKeypad.Clear();
 			_refreshTimer = _timeProvider.CreateTimer(_ => Refresh(), null, __refreshInterval, __refreshInterval);
 		}
 
@@ -245,6 +280,8 @@ namespace TopPos.Kiosk.ViewModels
 			_barcodeScannerClient.ProcessBarcode = null;
 			this.Keypad.HandleCodeConfirmed = null;
 			this.Keypad.Clear();
+			this.DoorKeypad.HandleCodeConfirmed = null;
+			this.DoorKeypad.Clear();
 			_refreshTimer?.Dispose();
 			_refreshTimer = null;
 			Unbind();
@@ -332,7 +369,7 @@ namespace TopPos.Kiosk.ViewModels
 				this.ModuleErrorText = failedModules.Count == 0 ? null
 					: this["RemoteServicePage.ModuleError"].Replace("%s", string.Join(", ", failedModules));
 				this.EndButtonText = this[_endConfirmPending ? "RemoteServicePage.EndConfirm" : "RemoteServicePage.End"];
-				var lastOpening = session.IsCourierAssist ? session.LastOpening : null;
+				var lastOpening = session.IsCourierAssist || _isDoorEntry ? session.LastOpening : null;
 				this.LastOpeningFailed = lastOpening is { Outcome: not DoorOpenOutcomes.OpenConfirmed };
 				this.LastOpeningText = lastOpening == null ? null : LastOpeningTextOf(lastOpening);
 
@@ -369,6 +406,31 @@ namespace TopPos.Kiosk.ViewModels
 			};
 			Refresh();
 			return result == PresenceCodeResult.Accepted;
+		}
+
+		// Broj vrata sa tastature (sesija na ključ bez rasporeda): otvaranje kao dodir na crtežu.
+		private async ValueTask<bool> HandleDoorEntered(string code)
+		{
+			var session = _session;
+			if (session == null) {
+				return false;
+			}
+			this.DoorKeypad.Clear();
+			if (!int.TryParse(code, out var door) || door < 1 || door > session.LockerBoxCount) {
+				session.Touch();
+				this.NoticeText = this["RemoteServicePage.DoorEntry.Invalid"].Replace("%s", $"{session.LockerBoxCount}");
+				Refresh();
+				return false;
+			}
+			try {
+				await OpenAsync([door], all: false).ConfigureAwait(false);
+			}
+			catch (Exception ex) {
+				// Pozivalac je async void handler tastature: neuhvaćen izuzetak bi oborio proces.
+				_logger?.LogError(ex, $"{GetType().Name}: otvaranje vrata {door} sa tastature nije uspelo");
+				return false;
+			}
+			return true;
 		}
 
 		// QR sa telefona servisera nosi isti broj kao kod na portalu. Posle prijave skener se ne koristi.

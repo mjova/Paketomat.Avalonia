@@ -36,6 +36,9 @@ namespace TopPos.Agent.Contracts
 
 		/// <summary>Komande koje ova instanca kioska prihvata (<see cref="AgentCommands"/>).</summary>
 		public List<string> SupportedCommands { get; set; } = [];
+
+		/// <summary><c>General.Brand</c> iz config-a kioska, kako je upisan; uz <see cref="LockerId"/> identitet paketomata.</summary>
+		public string? Brand { get; set; }
 	}
 
 	/// <summary>Zahtev Agenta.</summary>
@@ -115,6 +118,10 @@ namespace TopPos.Agent.Contracts
 		public string? SubscriptionId { get; set; }
 
 		public KioskStatus? Status { get; set; }
+
+		/// <summary>Samo uz <see cref="AgentEvents.ServiceUnlockAttempt"/>.</summary>
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+		public ServiceUnlockAttemptPayload? ServiceUnlock { get; set; }
 	}
 
 	/// <summary>

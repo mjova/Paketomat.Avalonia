@@ -41,7 +41,7 @@ namespace TopPos.Kiosk.UI.Tests
 													"CourierDepositPrompt", "CourierPackageDeposit", "CourierDepositConfirmation", "DepositConfirmationFailedUnknown", "DepositConfirmationFailedRejected",
 													"SenderBarcodeScan", "SenderPackageDeposit", "StartWithDeposit",
 													"RecipientRemoteConfirmation", "RemoteServiceLogin", "RemoteServiceActive",
-													"CourierAssistLogin", "CourierAssistActive" };
+													"CourierAssistLogin", "CourierAssistActive", "LocalServiceDoorEntry", "DeviceStatusUnlock" };
 
 		private static (object ViewModel, Type View) Create(string page, LanguageManager languages) => page switch {
 			"Start" => (new StartViewModel(Scanner(), "DX000111", languages, null), typeof(StartView)),
@@ -85,6 +85,8 @@ namespace TopPos.Kiosk.UI.Tests
 			"RemoteServiceActive" => (RemoteService(languages, loggedIn: true), typeof(RemoteServiceView)),
 			"CourierAssistLogin" => (RemoteService(languages, loggedIn: false, courier: true), typeof(RemoteServiceView)),
 			"CourierAssistActive" => (RemoteService(languages, loggedIn: true, courier: true), typeof(RemoteServiceView)),
+			"LocalServiceDoorEntry" => (RemoteService(languages, loggedIn: true, local: true), typeof(RemoteServiceView)),
+			"DeviceStatusUnlock" => (DeviceStatusUnlock(languages), typeof(DeviceStatusView)),
 			"SenderBarcodeScan" => (new SenderBarcodeScanViewModel(languages, null), typeof(SenderBarcodeScanView)),
 			"SenderPackageDeposit" => (new SenderPackageDepositViewModel(languages, null) { Barcode = "DX123456789RS" }, typeof(SenderPackageDepositView)),
 			"DepositConfirmationFailedRejected" => (FailedDeposit(languages, DepositConfirmResult.Rejected, "Pozicija nije rezervisana."), typeof(DepositConfirmationFailedView)),
@@ -103,24 +105,41 @@ namespace TopPos.Kiosk.UI.Tests
 		/// Servisna sesija Agenta (bez transporta): prijava servisera ili raspored sa vratima u različitim stanjima. Pomoć kuriru:
 		/// prijava kurira ili ekran posle otvaranja iz portala (najduži tekst ishoda: vrata nisu potvrdila otvaranje).
 		/// </summary>
-		private static RemoteServiceViewModel RemoteService(LanguageManager languages, bool loggedIn, bool courier = false)
+		/// <summary>Status uređaja sa otvorenim unosom servisnog ključa (Agent javlja da može da proverava).</summary>
+		private static DeviceStatusViewModel DeviceStatusUnlock(LanguageManager languages)
+		{
+			var unlock = new ServiceUnlockCoordinator(logger: null);
+			unlock.HandleState(1, new ServiceUnlockStatePayload { Available = true }, _ => true);
+			var vm = new DeviceStatusViewModel(null, null, null, languages, null, unlock) { CheckDelay = TimeSpan.Zero };
+			vm.MaintenanceCommand.Execute(null);
+			Assert.True(vm.IsUnlockEntryActive);
+			return vm;
+		}
+
+		private static RemoteServiceViewModel RemoteService(LanguageManager languages, bool loggedIn, bool courier = false, bool local = false)
 		{
 			static LayoutBox Box(int door, string size, int column, int row) => new() { DoorNumber = door, Size = size, Column = column, Row = row };
 			var journal = new AgentOperationJournal(Directory.CreateTempSubdirectory("toppos-render-").FullName, logger: null);
 			journal.Initialize(RemoteServiceManager.Recoverers);
 			var session = new RemoteServiceSession(new RemoteServiceSessionOptions {
 															SessionId = "s1",
-															Kind = courier ? RemoteServiceKinds.CourierAssist : RemoteServiceKinds.RemoteService,
+															Kind = courier ? RemoteServiceKinds.CourierAssist : local ? RemoteServiceKinds.LocalService : RemoteServiceKinds.RemoteService,
 															PresenceCode = courier ? "472915" : "4729",
 															IdleTimeout = TimeSpan.FromSeconds(600),
 															LockerBoxCount = 16,
-															Layout = courier ? [] : [Box(1, BoxSizes.L, 1, 1), Box(2, BoxSizes.S, 1, 2), Box(3, BoxSizes.M, 1, 3),
+															Layout = courier || local ? [] : [Box(1, BoxSizes.L, 1, 1), Box(2, BoxSizes.S, 1, 2), Box(3, BoxSizes.M, 1, 3),
 																	  Box(9, BoxSizes.M, 2, 1), Box(10, BoxSizes.M, 2, 2), Box(11, BoxSizes.S, 2, 3)],
 														}, new RenderController(), journal, null, logger: null);
 			Assert.True(session.StartAsync().GetAwaiter().GetResult());
 			var vm = new RemoteServiceViewModel(Scanner(), languages, "DX000111", null);
 			vm.Bind(session);
-			if (loggedIn) {
+			if (local) {
+				// Sesija na ključ bez rasporeda: odmah aktivna, broj vrata sa tastature.
+				Assert.Equal(AgentResultCodes.InProgress, session.StartOpenDoorsAsync([10], all: false, DoorOpenSources.Screen).GetAwaiter().GetResult().ResultCode);
+				SpinWait.SpinUntil(() => !session.IsOpening, TimeSpan.FromSeconds(5));
+				vm.Bind(session);
+			}
+			else if (loggedIn) {
 				Assert.Equal(PresenceCodeResult.Accepted, session.SubmitPresenceCodeAsync(courier ? "472915" : "4729").GetAwaiter().GetResult());
 				var opened = courier
 					? session.StartOpenDoorsAsync([10], all: false, DoorOpenSources.Portal, "r1").GetAwaiter().GetResult()

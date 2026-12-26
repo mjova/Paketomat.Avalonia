@@ -296,6 +296,9 @@ namespace TopPos.Kiosk
 		/// <summary>Folder trajnog dnevnika operacija Agenta (ishodi, oporavak posle pada); relativan prema radnom folderu.</summary>
 		public string OperationJournalFolder { get; set; } = "AgentOperations";
 
+		/// <summary>Rok neaktivnosti servisne sesije otključane servisnim ključem (<c>LocalService</c>), u sekundama: 60..1800.</summary>
+		public int LocalServiceIdleTimeoutSeconds { get; set; } = 600;
+
 		/// <summary>
 		/// Greške vrednosti (prazno = ispravno). Proverava se samo kad je kanal uključen. v4: proverava se samo adresa transporta
 		/// koji platforma koristi (<paramref name="checkPipeName"/> na Windows-u, <paramref name="checkSocketPath"/> na Linuxu) —
@@ -322,6 +325,8 @@ namespace TopPos.Kiosk
 				errors.Add($"AgentCommunication.{nameof(MaxMessageBytes)} mora biti 4096..1048576.");
 			if (MaxPendingResponses is < 1 or > 1000)
 				errors.Add($"AgentCommunication.{nameof(MaxPendingResponses)} mora biti 1..1000.");
+			if (LocalServiceIdleTimeoutSeconds is < 60 or > 1800)
+				errors.Add($"AgentCommunication.{nameof(LocalServiceIdleTimeoutSeconds)} mora biti 60..1800.");
 			if (string.IsNullOrWhiteSpace(OperationJournalFolder) || OperationJournalFolder.IndexOfAny(System.IO.Path.GetInvalidPathChars()) >= 0)
 				errors.Add($"AgentCommunication.{nameof(OperationJournalFolder)} mora biti ispravna putanja foldera.");
 			return errors;

@@ -163,6 +163,19 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		private AgentCommandResult? Validate(AgentRequest request, IAgentCommandHandler handler, ref string content)
 		{
+			if (ValidateEnvelope(request, _timeProvider.GetUtcNow()) is { } rejected) {
+				return rejected;
+			}
+			var payloadError = handler.TryReadPayload(request, out content);
+			return payloadError != null ? Rejected(AgentResultCodes.InvalidRequest, payloadError) : null;
+		}
+
+		/// <summary>
+		/// Zajedničke provere komande koja menja stanje kioska: obavezan <see cref="AgentRequest.ClientInstanceId"/> i rokovi
+		/// zahteva (bez isteka; njega dispatcher proverava posle ponovljenog ID-a). Null = zahtev prolazi.
+		/// </summary>
+		public static AgentCommandResult? ValidateEnvelope(AgentRequest request, DateTimeOffset now)
+		{
 			if (string.IsNullOrEmpty(request.ClientInstanceId)) {
 				return Rejected(AgentResultCodes.InvalidRequest, "ClientInstanceId je obavezan za komandu koja menja stanje kioska.");
 			}
@@ -172,12 +185,14 @@ namespace TopPos.Kiosk.AgentCommunication
 			if (expires <= issued || expires - issued > __maxTtl) {
 				return Rejected(AgentResultCodes.InvalidRequest, $"Rok zahteva mora biti duži od 0 i najviše {AgentProtocol.MaxRequestTtlSeconds} s.");
 			}
-			if (issued > _timeProvider.GetUtcNow() + __clockSkew) {
+			if (issued > now + __clockSkew) {
 				return Rejected(AgentResultCodes.InvalidRequest, $"IssuedAtUtc je više od {AgentProtocol.MaxClockSkewSeconds} s u budućnosti.");
 			}
-			var payloadError = handler.TryReadPayload(request, out content);
-			return payloadError != null ? Rejected(AgentResultCodes.InvalidRequest, payloadError) : null;
+			return null;
 		}
+
+		/// <summary>Rok zahteva je istekao (uz dozvoljeno odstupanje satova).</summary>
+		public static bool IsExpired(AgentRequest request, DateTimeOffset now) => now > request.ExpiresAtUtc!.Value + __clockSkew;
 
 		/// <summary>Otisak zahteva za poređenje ponovljenog <see cref="AgentRequest.RequestId"/>: komanda, sadržaj i rokovi.</summary>
 		public static string FingerprintOf(AgentRequest request, string content)
@@ -191,7 +206,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				if (Repeated(request, handler, fingerprint) is { } repeated) {
 					return repeated with { AfterResponse = null };
 				}
-				if (_timeProvider.GetUtcNow() > request.ExpiresAtUtc!.Value + __clockSkew) {
+				if (IsExpired(request, _timeProvider.GetUtcNow())) {
 					return Rejected(AgentResultCodes.Expired, "Rok zahteva je istekao.");
 				}
 				var result = handler.Execute(request, content);

@@ -5,6 +5,7 @@ drugi prozor nije pouzdan); zatamnjena pozadina preko celog prozora prima dodire
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TopPos.Kiosk.ViewModels"
+             xmlns:c="using:TopPos.Kiosk.UI.Controls"
              x:Class="TopPos.Kiosk.UI.Views.DeviceStatusView"
              AutomationProperties.AutomationId="DeviceStatusWindow"
              x:DataType="vm:DeviceStatusViewModel">
@@ -26,11 +27,11 @@ drugi prozor nije pouzdan); zatamnjena pozadina preko celog prozora prima dodire
 		</Style>
 		<!-- Fluent na prelazu i pritisku menja pozadinu i tekst u šablonu (lokalni Background/Foreground ne važe): bez ovoga je
 		     dugme crno sa crnim tekstom. Boje kao podrazumevano WPF dugme u v2. -->
-		<Style Selector="Button#CloseButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+		<Style Selector="Button.light:pointerover /template/ ContentPresenter#PART_ContentPresenter">
 			<Setter Property="Background" Value="#FFBEE6FD"/>
 			<Setter Property="Foreground" Value="Black"/>
 		</Style>
-		<Style Selector="Button#CloseButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
+		<Style Selector="Button.light:pressed /template/ ContentPresenter#PART_ContentPresenter">
 			<Setter Property="Background" Value="#FFC4E5F6"/>
 			<Setter Property="Foreground" Value="Black"/>
 		</Style>
@@ -65,8 +66,8 @@ drugi prozor nije pouzdan); zatamnjena pozadina preko celog prozora prima dodire
 							   Foreground="#AA9E9E9E"/>
 				</StackPanel>
 
-				<!-- Uređaji: spinner dok provera traje, pa status -->
-				<StackPanel Grid.Row="1" VerticalAlignment="Center">
+				<!-- Uređaji: spinner dok provera traje, pa status; ispod dugme „Održavanje“ (servisni ključ) -->
+				<StackPanel Grid.Row="1" VerticalAlignment="Center" IsVisible="{Binding IsDeviceListVisible}">
 					<Grid ColumnDefinitions="*,150" Margin="0 8">
 						<TextBlock Grid.Column="0" Classes="device" Text="{Binding [DeviceStatus.BarcodeScanner]}"/>
 						<Panel Grid.Column="1" Width="24" Height="24" IsVisible="{Binding IsBarcodeScannerChecking}">
@@ -89,21 +90,66 @@ drugi prozor nije pouzdan); zatamnjena pozadina preko celog prozora prima dodire
 								   Text="{Binding PosTerminalStatus}"
 								   IsVisible="{Binding !IsPosTerminalChecking}"/>
 					</Grid>
+					<StackPanel IsVisible="{Binding IsMaintenanceVisible}" Margin="0 24 0 0">
+						<Button Classes="light"
+								Content="{Binding [DeviceStatus.Maintenance]}"
+								AutomationProperties.AutomationId="DeviceStatus.Maintenance"
+								Command="{Binding MaintenanceCommand}"
+								IsEnabled="{Binding CanStartMaintenance}"
+								MinWidth="200"
+								Padding="16 8"
+								Background="#FFDDDDDD"
+								Foreground="Black"
+								FontSize="18"
+								HorizontalAlignment="Center"
+								HorizontalContentAlignment="Center"/>
+						<TextBlock Classes="info" Text="{Binding MaintenanceInfo}" HorizontalAlignment="Center" Margin="0 8 0 0"
+								   AutomationProperties.AutomationId="DeviceStatus.MaintenanceInfo"/>
+					</StackPanel>
+					<TextBlock Text="{Binding UnlockMessage}" FontSize="18" Foreground="Orange" TextWrapping="Wrap"
+							   HorizontalAlignment="Center" TextAlignment="Center" Margin="0 8 0 0"
+							   AutomationProperties.AutomationId="DeviceStatus.UnlockMessage.List"/>
 				</StackPanel>
 
-				<Button Grid.Row="2"
-						x:Name="CloseButton"
-						Content="{Binding [General.Close]}"
-						AutomationProperties.AutomationId="DeviceStatus.Close"
-						Command="{Binding CloseCommand}"
-						MinWidth="120"
-						Padding="16 8"
-						Background="#FFDDDDDD"
-						Foreground="Black"
-						FontSize="16"
-						HorizontalAlignment="Center"
-						HorizontalContentAlignment="Center"
-						Margin="0 24 0 0"/>
+				<!-- Unos servisnog ključa: 8 cifara; dok Agent proverava, tastatura je zaključana -->
+				<StackPanel Grid.Row="1" IsVisible="{Binding IsUnlockEntryActive}" HorizontalAlignment="Center">
+					<TextBlock Text="{Binding [DeviceStatus.Unlock.Title]}" FontSize="22" Foreground="White" HorizontalAlignment="Center"
+							   AutomationProperties.AutomationId="DeviceStatus.Unlock.Title"/>
+					<!-- Sloj nema ograničenu visinu: tastatura je smanjena da unos stane i na ekran visine 600 -->
+					<Viewbox Height="300" Stretch="Uniform" Margin="0 8 0 0">
+						<Panel IsEnabled="{Binding CanEditUnlockCode}">
+							<c:NumericKeypad Classes="small" DataContext="{Binding UnlockKeypad}"/>
+						</Panel>
+					</Viewbox>
+					<TextBlock Text="{Binding UnlockMessage}" FontSize="18" Foreground="Orange" TextWrapping="Wrap"
+							   HorizontalAlignment="Center" TextAlignment="Center" Margin="0 8 0 0"
+							   AutomationProperties.AutomationId="DeviceStatus.UnlockMessage"/>
+				</StackPanel>
+
+				<StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="16" Margin="0 16 0 0">
+					<Button Classes="light"
+							IsVisible="{Binding IsUnlockEntryActive}"
+							Content="{Binding [DeviceStatus.Unlock.Back]}"
+							AutomationProperties.AutomationId="DeviceStatus.Unlock.Back"
+							Command="{Binding CancelUnlockCommand}"
+							MinWidth="120"
+							Padding="16 8"
+							Background="#FFDDDDDD"
+							Foreground="Black"
+							FontSize="16"
+							HorizontalContentAlignment="Center"/>
+					<Button x:Name="CloseButton"
+							Classes="light"
+							Content="{Binding [General.Close]}"
+							AutomationProperties.AutomationId="DeviceStatus.Close"
+							Command="{Binding CloseCommand}"
+							MinWidth="120"
+							Padding="16 8"
+							Background="#FFDDDDDD"
+							Foreground="Black"
+							FontSize="16"
+							HorizontalContentAlignment="Center"/>
+				</StackPanel>
 			</Grid>
 		</Border>
 	</Border>

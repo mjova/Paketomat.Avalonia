@@ -18,6 +18,7 @@ namespace TopPos.E2E.Tests.Scenarios
 	public sealed class RemoteServiceTests(ITestOutputHelper output)
 	{
 		private const string PresenceCode = "246810";
+		private const string ServiceKey = "24681357";
 		private static readonly TimeSpan __openingTimeout = TimeSpan.FromSeconds(90);
 
 		/// <summary>
@@ -400,6 +401,77 @@ namespace TopPos.E2E.Tests.Scenarios
 				Assert.Equal((RemoteServiceKinds.CourierAssist, RemoteServicePhases.Ended, RemoteServiceEndModes.PortalConfirmed),
 							 (result.Kind, result.Phase, result.EndMode));
 				Assert.Single(result.Openings);
+				Assert.Empty(result.DoorsNotClosed!);
+				await WaitForBusyAsync(kiosk, busy: false);
+			});
+		}
+
+		/// <summary>
+		/// Servisni ključ (ugovor ServiceUnlock.md): test klijent kao Agent javlja Available i proverava ključ. Dug pritisak na Home
+		/// → „Status uređaja“ → „Održavanje“ → pogrešan ključ ostaje na unosu (ključ u logu u celini), ispravan pokreće sesiju
+		/// LocalService bez koda prisutnosti, a odgovor Agentu na Ok nosi rezultat sesije. Bez rasporeda serviser kuca broj vrata:
+		/// vrata 5 otključana tačno jednom, ekran javlja ishod; kraj sa ekrana u dva dodira (ScreenConfirmed), rezultat nosi
+		/// vrstu sesije i pokušaj.
+		/// </summary>
+		[RealMouseFact]
+		public Task ServiceKey_WrongThenRight_StartsLocalService_DoorNumberOpensOne_EndOnScreen()
+		{
+			var pipe = RequireAgent();
+			return KioskSession.RunAsync(nameof(ServiceKey_WrongThenRight_StartsLocalService_DoorNumberOpensOne_EndOnScreen), output, WithPipe(pipe), async kiosk => {
+				await kiosk.WaitForLogLineAsync($"Agent pipe: server pokrenut ({pipe}", 0);
+				var mark = kiosk.Log.Mark();
+				var agent = LocalSystemAgentClient.RemoteServiceAsync(kiosk, pipe, "--service-unlock", ServiceKey, "100");
+				await kiosk.WaitForLogLineAsync("Servisni ključ: Agent (veza", mark, TimeSpan.FromSeconds(30));
+
+				await kiosk.Ui.PressWithMouseAsync("Header.Home", hold: TimeSpan.FromSeconds(3.5));
+				await kiosk.Ui.WaitForAsync("DeviceStatus.Maintenance");
+				await Poll.UntilAsync(() => kiosk.Ui.IsEnabledAsync("DeviceStatus.Maintenance"), TimeSpan.FromSeconds(10), "„Održavanje“ omogućeno",
+									  kiosk.EnsureClientAlive);
+				await kiosk.Ui.TapAsync("DeviceStatus.Maintenance");
+				await kiosk.Ui.WaitForAsync("DeviceStatus.Unlock.Title");
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TypeOnKeypadAsync("11111111");
+				await kiosk.Ui.WaitForTextAsync("Pogrešan ključ");
+				Assert.NotEmpty(kiosk.Log.LinesAfter(mark, "ključ „11111111“"));
+				await kiosk.Ui.WaitForAsync("DeviceStatus.Unlock.Title");
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TypeOnKeypadAsync(ServiceKey);
+				var (exitCode, response) = await agent;
+				Assert.True(exitCode == 0, $"--service-unlock: izlaz test klijenta {exitCode}, odgovor {response?.ResultCode} — {response?.Message}");
+				var started = AgentJson.ReadResult<RemoteServiceResult>(response!)!;
+				Assert.Equal((RemoteServiceKinds.LocalService, RemoteServicePhases.Active), (started.Kind, started.Phase));
+				Assert.False(string.IsNullOrEmpty(started.UnlockAttemptId));
+				var session = started.SessionId;
+				await kiosk.WaitForStateAsync(WorkflowState.RemoteService, mark);
+				await kiosk.Ui.WaitForPageAsync("RemoteServicePage");
+				await kiosk.Ui.WaitForHiddenAsync("Header.Home");
+				Assert.Equal($"Servis na paketomatu {kiosk.Settings.LockerId} (servisni ključ)", await kiosk.Ui.GetTextAsync("RemoteServicePage.Title"));
+				Assert.Equal("Za ovaj paketomat ne postoji raspored vrata.", await kiosk.Ui.GetTextAsync("RemoteServicePage.DoorEntry.NoLayout"));
+
+				var unlockMark = await kiosk.Locker.MarkUnlocksAsync();
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TypeOnKeypadAsync("5");
+				await kiosk.WaitForLogLineAsync(OutcomeLine(session, 5, DoorOpenSources.Screen, DoorOpenOutcomes.OpenConfirmed), mark, __openingTimeout);
+				AssertEachDoorUnlockedOnce(await kiosk.Locker.GetUnlocksAsync(unlockMark), [5]);
+				await kiosk.Ui.WaitForTextAsync("Otvorena su vrata 5");
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Locker.CloseDoorAsync(5);
+				await kiosk.WaitForLogLineAsync($"RemoteServiceSession {session}: vrata 5: {DoorStateValues.Open} → {DoorStateValues.Closed}", mark, TimeSpan.FromSeconds(30));
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TapAsync("RemoteServicePage.End");
+				await kiosk.Ui.WaitForTextAsync("Dodirnite „Potvrdi kraj“ da završite sesiju.");
+				await kiosk.Ui.TapAsync("RemoteServicePage.End");
+				await kiosk.WaitForStateAsync(WorkflowState.Start, mark, TimeSpan.FromSeconds(30));
+				await kiosk.Ui.WaitForAsync("Header.Home");
+
+				var result = await SessionResultAsync(kiosk, pipe, session);
+				Assert.Equal((RemoteServiceKinds.LocalService, RemoteServicePhases.Ended, RemoteServiceEndModes.ScreenConfirmed),
+							 (result.Kind, result.Phase, result.EndMode));
+				Assert.Equal(started.UnlockAttemptId, result.UnlockAttemptId);
+				Assert.Equal([(5, DoorOpenSources.Screen, DoorOpenOutcomes.OpenConfirmed)], result.Openings.Select(o => (o.DoorNumber, o.Source, o.Outcome)));
 				Assert.Empty(result.DoorsNotClosed!);
 				await WaitForBusyAsync(kiosk, busy: false);
 			});

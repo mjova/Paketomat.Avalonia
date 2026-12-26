@@ -40,6 +40,11 @@ namespace TopPos.Agent.Contracts
 		public const string RemoteService = "RemoteService";
 		/// <summary>Pomoć kuriru (<see cref="AgentCommands.BeginCourierAssist"/>).</summary>
 		public const string CourierAssist = "CourierAssist";
+		/// <summary>
+		/// Servisna sesija pokrenuta servisnim ključem na licu mesta (<see cref="AgentCommands.ServiceUnlockResult"/> sa
+		/// <see cref="ServiceUnlockResults.Ok"/>): <c>sessionId</c> pravi kiosk, počinje u fazi <see cref="RemoteServicePhases.Active"/>.
+		/// </summary>
+		public const string LocalService = "LocalService";
 	}
 
 	/// <summary>Granice pomoći kuriru; ostale (rok prijave, broj pokušaja, opseg roka neaktivnosti) su <see cref="RemoteServiceLimits"/>.</summary>
@@ -153,6 +158,10 @@ namespace TopPos.Agent.Contracts
 		public DateTimeOffset? EndedAtUtc { get; set; }
 
 		public int FailedAuthAttempts { get; set; }
+
+		/// <summary>Samo za <see cref="RemoteServiceKinds.LocalService"/>: pokušaj (<see cref="ServiceUnlockAttemptPayload.AttemptId"/>) koji ju je pokrenuo.</summary>
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+		public string? UnlockAttemptId { get; set; }
 
 		/// <summary>Vrata iz <see cref="BeginRemoteServicePayload.Layout"/> kojih na kiosku nema (iznad <c>LockerBoxCount</c>).</summary>
 		public List<int> IgnoredDoors { get; set; } = [];

@@ -22,8 +22,11 @@ namespace TopPos.AgentPipe.TestClient
 	/// Komande servisne sesije (<c>--remote-service-begin</c>, <c>--courier-assist-begin</c>, <c>--open-doors</c>, <c>--remote-service-end</c>,
 	/// <c>--command-result</c>) i preuzimanja (<c>--recipient-pickup</c>) ispisuju odgovor i sažetak rezultata; sa <c>--watch</c>
 	/// klijent prati status i posle svake promene <c>operationSequence</c> pita <c>GetCommandResult</c>, kao Agent.
+	/// Sa <c>--service-unlock</c> klijent glumi Agenta za servisni ključ: pretplata, <c>ServiceUnlockState</c> (Available), pa na
+	/// svaki <c>ServiceUnlockAttempt</c> odgovara <c>Ok</c> (zadati ključ, uz raspored iz <c>--layout-text</c>) ili <c>Wrong</c>.
 	/// Izlazni kod: 0 uspeh, 2 pipe nije otvoren (ili ime nije zauzeto), 3 server je zatvorio vezu pre Hello, 4 greška protokola,
-	/// 5 komanda odbijena, 6 proces kioska nije izašao u roku posle Completed, 7 server nije prošao proveru (<c>--status-lock</c>).
+	/// 5 komanda odbijena, 6 proces kioska nije izašao u roku posle Completed, 7 server nije prošao proveru (<c>--status-lock</c>),
+	/// 8 ispravan servisni ključ nije unet u roku (<c>--service-unlock</c>).
 	/// </summary>
 	internal static class Program
 	{
@@ -47,6 +50,7 @@ namespace TopPos.AgentPipe.TestClient
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --remote-service-end <sessionId>
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --command-result <requestId> [--after <redni broj>] [--door-states]
 					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --recipient-pickup <telefon> <šifra> <kod prisustva> [--watch <sekundi>]
+					          TopPos.AgentPipe.TestClient [--pipe <ime> | --socket <putanja>] --service-unlock <ključ> <sekundi> [--layout-text <redovi>]
 					  --pipe       ime pipe-a, Windows (podrazumevano TopPos.Kiosk.Agent.v1)
 					  --socket     putanja Unix socket-a, Linux (podrazumevano /run/toppos-kiosk/agent.v1.sock)
 					  --status-lock izjava kioska (status.lock): pre ClientHello proveri server kao Agent (Linux)
@@ -69,6 +73,7 @@ namespace TopPos.AgentPipe.TestClient
 					  --door-states GetCommandResult: i stanje vrata (IncludeDoorStates); --watch ga uvek traži
 					  --recipient-pickup      RecipientPickup: podrška preuzima paket; kiosk otvara vrata kad korisnik unese kod prisustva
 					  --watch      posle komande prati status zadati broj sekundi i čita GetCommandResult na svaku promenu
+					  --service-unlock        kao Agent za servisni ključ: Available, pa Ok za zadati ključ (uz raspored, ako je zadat), Wrong za ostale
 					  --request-id RequestId komande servisne sesije ili preuzimanja (podrazumevano nov GUID); za Begin je to i sessionId
 					  --result-file odgovor na komandu servisne sesije ili preuzimanja kao JSON u zadati fajl (E2E, Windows)
 					  --print-result isti odgovor kao red "RESULT <json>" na standardnom izlazu (E2E, Linux)
@@ -124,6 +129,9 @@ namespace TopPos.AgentPipe.TestClient
 				var lockerId = options.LockerId ?? hello.LockerId;
 				if (options.ShutdownPurpose != null) {
 					return await Shutdown(pipe, hello, lockerId, options.ShutdownPurpose, serverProcessId);
+				}
+				if (options.RemoteService is { Command: AgentCommands.ServiceUnlockResult } unlock) {
+					return await ServiceUnlock(pipe, hello, lockerId, unlock);
 				}
 				if (options.RemoteService != null) {
 					return await RemoteService(pipe, hello, lockerId, options.RemoteService);
@@ -217,6 +225,70 @@ namespace TopPos.AgentPipe.TestClient
 			}
 			Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} Proces kioska (PID {server.Id}) izašao {completedAt.ElapsedMilliseconds} ms posle Completed (izlazni kod {ExitCodeOf(server)}).");
 			return 0;
+		}
+
+		// Servisni ključ kao Agent: pretplata i stanje Available, pa ishod za svaki pokušaj dok ne stigne ispravan ključ.
+		private static async Task<int> ServiceUnlock(Stream pipe, ServerHello hello, string lockerId, RemoteServiceOptions options)
+		{
+			if (!hello.SupportedCommands.Contains(AgentCommands.ServiceUnlockState)) {
+				Console.WriteLine("Kiosk ne podržava servisni ključ (nema ServiceUnlockState u SupportedCommands).");
+				return 5;
+			}
+			var subscribe = NewRequest(hello, lockerId, AgentCommands.SubscribeStatus);
+			await Send(pipe, subscribe);
+			if (await ReadUntilResponse(pipe, subscribe.RequestId) == null) {
+				return 4;
+			}
+			var state = NewRequest(hello, lockerId, AgentCommands.ServiceUnlockState);
+			state.Payload = JsonSerializer.SerializeToElement(new ServiceUnlockStatePayload { Available = true }, AgentJson.Options);
+			await Send(pipe, state);
+			var stateResponse = await ReadUntilResponse(pipe, state.RequestId);
+			if (stateResponse == null) {
+				return 4;
+			}
+			if (stateResponse.ResultCode != AgentResultCodes.Completed) {
+				Console.WriteLine($"Komanda odbijena: {stateResponse.ResultCode} — {stateResponse.Message}");
+				return 5;
+			}
+			Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} Servisni ključ: Available poslato; čekam pokušaje {options.WatchSeconds} s.");
+			var until = DateTime.UtcNow + TimeSpan.FromSeconds(options.WatchSeconds);
+			while (DateTime.UtcNow < until) {
+				var body = await Read(pipe, until - DateTime.UtcNow);
+				if (body == null) {
+					break;
+				}
+				if (AgentJson.ReadEnvelope(body).Type != AgentMessageTypes.Event
+					|| AgentJson.Deserialize<AgentEvent>(body) is not { Event: AgentEvents.ServiceUnlockAttempt, ServiceUnlock: { } attempt }) {
+					continue;
+				}
+				bool ok = attempt.Code == options.Argument;
+				Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} Pokušaj {attempt.AttemptId}: ključ „{attempt.Code}“ → {(ok ? ServiceUnlockResults.Ok : ServiceUnlockResults.Wrong)}");
+				var result = NewRequest(hello, lockerId, AgentCommands.ServiceUnlockResult);
+				result.Payload = JsonSerializer.SerializeToElement(new ServiceUnlockResultPayload {
+										AttemptId = attempt.AttemptId,
+										Result = ok ? ServiceUnlockResults.Ok : ServiceUnlockResults.Wrong,
+										Layout = ok ? options.Layout : null,
+									}, AgentJson.Options);
+				await Send(pipe, result);
+				// Odgovor na Ok stiže kad sesija počne: kiosk čeka najviše 30 s.
+				var response = await ReadUntilResponse(pipe, result.RequestId, ok ? TimeSpan.FromSeconds(40) : null);
+				if (response == null) {
+					return 4;
+				}
+				if (!ok) {
+					continue;
+				}
+				if (options.ResultFile != null) {
+					await File.WriteAllBytesAsync(options.ResultFile, AgentJson.Serialize(response));
+				}
+				if (options.PrintResult) {
+					Console.WriteLine($"{ResultPrefix}{Encoding.UTF8.GetString(AgentJson.Serialize(response))}");
+				}
+				PrintResult(response);
+				return response.ResultCode == AgentResultCodes.Completed ? 0 : 5;
+			}
+			Console.WriteLine("Ispravan servisni ključ nije unet u roku.");
+			return 8;
 		}
 
 		// Komanda servisne sesije ili preuzimanja: (pretplata ako se prati), zahtev, ispis rezultata, pa praćenje operacije.
@@ -465,9 +537,9 @@ namespace TopPos.AgentPipe.TestClient
 
 		// Ispisuje poruke do odgovora na zahtev; null ako veza pukne ili odgovor ne stigne u roku. v4: jedan rok od 10 s za ceo
 		// zahtev — druge poruke (događaji, heartbeat) ga ne produžavaju.
-		private static async Task<AgentResponse?> ReadUntilResponse(Stream pipe, string requestId)
+		private static async Task<AgentResponse?> ReadUntilResponse(Stream pipe, string requestId, TimeSpan? limit = null)
 		{
-			var timeout = TimeSpan.FromSeconds(10);
+			var timeout = limit ?? TimeSpan.FromSeconds(10);
 			var waited = Stopwatch.StartNew();
 			while (timeout - waited.Elapsed is var remaining && remaining > TimeSpan.Zero && await Read(pipe, remaining) is { } body) {
 				var type = AgentJson.ReadEnvelope(body).Type;
@@ -566,6 +638,7 @@ namespace TopPos.AgentPipe.TestClient
 				bool includeDoorStates = false;
 				int subscribe = 0, squat = 0, watch = 0, after = -1;
 				int? idle = null;
+				int serviceUnlockSeconds = 0;
 				uint? expectedUid = null;
 				RemoteServiceOptions? remote = null;
 				List<int>? doors = null;
@@ -598,6 +671,10 @@ namespace TopPos.AgentPipe.TestClient
 							break;
 						case "--remote-service-end" when next != null: remote = new(AgentCommands.EndRemoteService, next); i++; break;
 						case "--command-result" when next != null: remote = new(AgentCommands.GetCommandResult, next); i++; break;
+						case "--service-unlock" when next != null && second != null && int.TryParse(second, out serviceUnlockSeconds) && serviceUnlockSeconds > 0:
+							remote = new(AgentCommands.ServiceUnlockResult, next);
+							i += 2;
+							break;
 						case "--recipient-pickup" when next != null && second != null && third != null:
 							remote = new(AgentCommands.RecipientPickup, next) { Pickup = new() { Phone = next, Code = second, PresenceCode = third } };
 							i += 3;
@@ -641,6 +718,15 @@ namespace TopPos.AgentPipe.TestClient
 					remote.RequestId = requestId;
 					remote.ResultFile = resultFile;
 					remote.PrintResult = printResult;
+					if (remote.Command == AgentCommands.ServiceUnlockResult) {
+						remote.WatchSeconds = serviceUnlockSeconds;
+						if (layoutFile != null || layoutText != null) {
+							remote.Layout = layoutText != null ? ParseLayout(layoutText.Split('|'), "--layout-text") : ReadLayout(layoutFile!);
+							if (remote.Layout == null) {
+								return null;
+							}
+						}
+					}
 					if (remote.Command == AgentCommands.BeginRemoteService) {
 						if ((layoutFile == null) == (layoutText == null)) {
 							Console.WriteLine("--remote-service-begin traži --layout <csv> ili --layout-text <redovi>.");

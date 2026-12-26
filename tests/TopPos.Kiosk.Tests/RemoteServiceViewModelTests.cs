@@ -310,5 +310,50 @@ namespace TopPos.Kiosk.Tests
 			Assert.False(vm.IsCourierActive);
 			Assert.Equal(RemoteServicePhases.Active, service.Phase);
 		}
+
+		private static void Type(NumericKeypadViewModel keypad, string code)
+		{
+			foreach (var digit in code) {
+				keypad.KeyInputCommand.Execute($"{digit}");
+			}
+			keypad.KeyInputCommand.Execute("confirm");
+		}
+
+		[Fact]
+		public async Task Local_service_without_layout_opens_the_door_typed_on_the_keypad()
+		{
+			var (vm, session) = await Start(layout: [], kind: RemoteServiceKinds.LocalService);
+
+			Assert.True(vm.IsLocalService);
+			Assert.True(vm.IsDoorEntry);
+			Assert.False(vm.IsLayoutVisible);
+			Assert.True(vm.IsActive);
+			Assert.True(vm.CanOpen);
+			Assert.Contains("servisni ključ", vm.ActiveTitle);
+			Assert.Equal(3, vm.DoorKeypad.MaximumCodeLength);
+
+			foreach (var invalid in new[] { "17", "100", "1000", "0" }) {
+				Type(vm.DoorKeypad, invalid);
+				Assert.Equal(vm["RemoteServicePage.DoorEntry.Invalid"].Replace("%s", "16"), vm.NoticeText);
+			}
+			Assert.Empty(_controller.Opened);
+
+			Type(vm.DoorKeypad, "5");
+			await WaitUntilAsync(() => vm.LastOpeningText != null);
+			Assert.Equal([5], _controller.Opened);
+			Assert.Contains("5", vm.LastOpeningText);
+			Assert.Equal(RemoteServicePhases.Active, session.Phase);
+		}
+
+		[Fact]
+		public async Task Local_service_with_layout_draws_it_like_remote_service()
+		{
+			var (vm, _) = await Start(kind: RemoteServiceKinds.LocalService);
+
+			Assert.True(vm.IsLocalService);
+			Assert.False(vm.IsDoorEntry);
+			Assert.True(vm.IsLayoutVisible);
+			Assert.Equal(3, vm.Boxes.Count);
+		}
 	}
 }

@@ -21,13 +21,31 @@ namespace TopPos.Kiosk.ViewModels
 			: base(languageManager, logger) 
         {
 			// Code property needs to hook into language changes
-			languageManager.LanguageChanged += () => OnPropertyChanged(nameof(Code));
+			_languageManager = languageManager;
+			languageManager.LanguageChanged += OnCodeLanguageChanged;
 			_placeholderTextLanguageId = placeholderTextLanguageId;
 			this.MaskedInput = maskedInput;
 
             this.KeyInputCommand = new RelayCommand(OnKeyPressed);
 
 			// this.MaximumCodeLength = 10;
+		}
+
+		private readonly LanguageManager _languageManager;
+
+		private void OnCodeLanguageChanged() => OnPropertyChanged(nameof(Code));
+
+		/// <summary>
+		/// v4: tastatura kraćeg veka od <see cref="LanguageManager"/>-a (npr. unos servisnog ključa u statusu uređaja) se odjavljuje
+		/// sa promene jezika i briše unos; inače je pretplata zadržava do kraja programa. Idempotentno.
+		/// </summary>
+		public void Detach()
+		{
+			_languageManager.LanguageChanged -= OnCodeLanguageChanged;
+			StopTrackingLanguage();
+			this.HandleCodeConfirmed = null;
+			this.HandleKeyPressed = null;
+			_code = null;
 		}
 
 		private bool _useGraphicalKeys = true;
