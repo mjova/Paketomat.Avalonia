@@ -51,17 +51,13 @@ RustDesk-a) prikazuje se strelica (MainWindow.axaml.cs, odluka 9.12.2026).
 				   HorizontalAlignment="Center"
 				   VerticalAlignment="Center"/>
 
-		<!-- Kiosk (sadržaj i slojevi) se prikazuje tek sa ViewModel-om; ugašen je dok paketomat nije u funkciji (v2: ceo prozor),
-			 osim tokom servisne sesije (IsKioskInputEnabled), i dok je otvoren status uređaja (v2: modalni prozor) — pozadina sloja
-			 zaustavlja dodir, a ovo i tastaturu. Posle zatvaranja ostaje ugašen dok otkazane provere drže kiosk zauzetim. -->
+		<!-- Kiosk (sadržaj i slojevi) se prikazuje tek sa ViewModel-om; ugašen je dok je otvoren status uređaja (v2: modalni
+			 prozor) — pozadina sloja zaustavlja dodir, a ovo i tastaturu. Posle zatvaranja ostaje ugašen dok otkazane provere drže
+			 kiosk zauzetim. Dok paketomat nije u funkciji (v2: ceo prozor ugašen) rasporedi gase samo stranicu
+			 (IsKioskInputEnabled), a Home i jezik u zaglavlju rade (korisnik 26.12.2026). -->
 		<Panel x:Name="Kiosk"
-			   IsVisible="False">
-			<Panel.IsEnabled>
-				<MultiBinding Converter="{x:Static BoolConverters.And}">
-					<Binding Path="IsKioskInputEnabled"/>
-					<Binding Path="IsDeviceStatusActive" Converter="{x:Static BoolConverters.Not}"/>
-				</MultiBinding>
-			</Panel.IsEnabled>
+			   IsVisible="False"
+			   IsEnabled="{Binding !IsDeviceStatusActive}">
 		<!-- Zaglavlje, koraci, tekuća stranica i podnožje u layoutu po veličini prozora (v2 LayoutTemplateSelector). -->
 		<c:LayoutContent Content="{Binding}">
 			<c:LayoutContent.LandscapeLargeTemplate>
@@ -84,9 +80,11 @@ RustDesk-a) prikazuje se strelica (MainWindow.axaml.cs, odluka 9.12.2026).
 			</c:LayoutContent.PortraitSmallTemplate>
 		</c:LayoutContent>
 
-		<!-- Poruka preko celog ekrana (v2 MessageControl) -->
-		<Border Background="Black" Opacity="0.3" IsVisible="{Binding ShowMessage}"/>
+		<!-- Poruka preko celog ekrana (v2 MessageControl). Poruka o stanju paketomata (van funkcije, inicijalizacija) propušta
+			 dodir do zaglavlja; stranica ispod je tada ugašena. -->
+		<Border Background="Black" Opacity="0.3" IsVisible="{Binding ShowMessage}" IsHitTestVisible="{Binding !IsMessageTouchThrough}"/>
 		<Border IsVisible="{Binding ShowMessage}"
+				IsHitTestVisible="{Binding !IsMessageTouchThrough}"
 				Background="{DynamicResource PopupMessageBackgroundColor}"
 				BoxShadow="{StaticResource DefaultBoxShadow}"
 				HorizontalAlignment="Center"

@@ -84,7 +84,7 @@ namespace TopPos.E2E.Tests.Scenarios
 			});
 
 		/// <summary>
-		/// Z01: oba modula isključena (nijedna vrata nisu zatvorena) → kiosk „nije u funkciji": ceo prozor je onemogućen, a
+		/// Z01: oba modula isključena (nijedna vrata nisu zatvorena) → kiosk „nije u funkciji": Start je onemogućen (Home i jezik rade, Z01b), a
 		/// skeniranje kurirskog QR-a se ignoriše. Moduli ponovo uključeni → kiosk u funkciji → Start, prozor omogućen.
 		/// DoorWatcher-ov prolaz je skraćen na 3 s da se promena vidi brzo.
 		/// </summary>
@@ -120,6 +120,53 @@ namespace TopPos.E2E.Tests.Scenarios
 				await kiosk.Ui.WaitForAsync("StartPage.RecipientPickUpPackage");
 
 				Assert.DoesNotContain(await kiosk.Server.GetBusinessCallsAsync(serverMark), c => c.Endpoint == "KurirAutorizacija");
+			});
+		}
+
+		/// <summary>
+		/// Z01b (korisnik 26.12.2026): paketomat van funkcije — Start je ugašen, a zaglavlje radi kroz poruku o kvaru. Izbor
+		/// jezika prevodi i poruku; Home držan 3 s otvara status uređaja, a posle zatvaranja poruka o kvaru ostaje.
+		/// </summary>
+		[RealMouseFact]
+		public Task OutOfOrder_HomeAndLanguageWork_MessageFollowsLanguage()
+		{
+			var options = new KioskOptions {
+				ConfigureClient = c => c["Locker"]!["DoorWatcherFrequency"] = 3000,
+			};
+			return KioskSession.RunAsync(nameof(OutOfOrder_HomeAndLanguageWork_MessageFollowsLanguage), output, options, async kiosk => {
+				var mark = kiosk.Log.Mark();
+				await kiosk.Locker.SetModuleAsync(1, isOn: false);
+				await kiosk.Locker.SetModuleAsync(2, isOn: false);
+				await kiosk.WaitForLogLineAsync("Paketomat je u funkciji = [False]", mark, TimeSpan.FromSeconds(60));
+				await kiosk.Ui.WaitForTextAsync("Paketomat trenutno nije u funkciji");
+				Assert.False(await kiosk.Ui.IsEnabledAsync("StartPage.RecipientPickUpPackage"), "Start mora biti ugašen");
+				Assert.True(await kiosk.Ui.IsEnabledAsync("Header.Home"), "Home mora raditi i van funkcije");
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TapAsync("Header.Language");
+				await kiosk.Ui.TapAsync("Language.en");
+				await kiosk.WaitForLogLineAsync("LanguageManager: jezik [en] je aktivan", mark);
+				await kiosk.Ui.WaitForTextAsync("The locker is unavailable");
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.PressWithMouseAsync("Header.Home", hold: TimeSpan.FromSeconds(3.5));
+				await kiosk.WaitForLogLineAsync("MainWindowViewModel: executing DisplayDeviceStatusCommand", mark);
+				await kiosk.Ui.TapAsync("DeviceStatus.Close");
+				await kiosk.Ui.WaitForHiddenAsync("DeviceStatus.Close");
+				await kiosk.Ui.WaitForTextAsync("The locker is unavailable");
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Ui.TapAsync("Header.Language");
+				await kiosk.Ui.TapAsync("Language.sr");
+				await kiosk.WaitForLogLineAsync("LanguageManager: jezik [sr] je aktivan", mark);
+				await kiosk.Ui.WaitForTextAsync("Paketomat trenutno nije u funkciji");
+
+				mark = kiosk.Log.Mark();
+				await kiosk.Locker.SetModuleAsync(1, isOn: true);
+				await kiosk.Locker.SetModuleAsync(2, isOn: true);
+				await kiosk.WaitForLogLineAsync("Paketomat je u funkciji = [True]", mark, TimeSpan.FromSeconds(60));
+				await kiosk.Ui.WaitForHiddenAsync("Message.Text");
+				await kiosk.Ui.WaitForAsync("StartPage.RecipientPickUpPackage");
 			});
 		}
 

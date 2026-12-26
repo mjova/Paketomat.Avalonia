@@ -493,6 +493,8 @@ lažnim hostom, `ViewRenderTests` za nove stranice, Codex pregled (1–2 prolaza
   naplate (17.12.2026, RSBG-DE-Test111): pre upita za iznos i pre POS naplate provera da li za isti kod (poređenje kao
   broj) čeka nepotvrđena uplata u redu potvrda — tada poruka i Start, bez naplate; autorizacioni kod sa POS-a uz uplatu.
   Red neevidentiranih uplata za Agenta je samo v4 (ugovor `UnrecordedPayments.md`).
+  Home i jezik dok paketomat nije u funkciji (26.12.2026): ugašena je samo stranica, a zaglavlje radi kroz poruku o kvaru
+  (v2: ceo prozor ugašen); poruka o kvaru i „Inicijalizacija“ prate izabrani jezik.
 - Iz F0, i dalje otvoreno: testovi iz v2 koji zavise od WPF `Dispatcher`-a (`OpenDoorOnceTests`, `NcuStaleResponseTests`,
   `LockControllerShutdownTests`, `KioskStatusSourceTests`).
 

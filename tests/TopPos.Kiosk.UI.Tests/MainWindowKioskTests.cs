@@ -264,6 +264,50 @@ namespace TopPos.Kiosk.UI.Tests
 			Assert.True(FindByAutomationId(window, "ScreenSaver")!.IsEffectivelyVisible);
 		}
 
+		public static TheoryData<string> Screens => new(__screens.Keys);
+
+		/// <summary>
+		/// Paketomat van funkcije (korisnik 26.12.2026): stranica je ugašena, a Home i jezik u zaglavlju primaju dodir kroz sloj
+		/// poruke o kvaru (ranije je ceo kiosk bio ugašen). Posle izbora jezika i poruka o kvaru je na izabranom jeziku.
+		/// </summary>
+		[AvaloniaTheory]
+		[MemberData(nameof(Screens))]
+		public void Out_of_order_keeps_home_and_language_usable_and_message_follows_language(string screen)
+		{
+			var (width, height, _) = __screens[screen];
+			using var bindingErrors = new BindingErrors();
+			using var kiosk = new Kiosk("Posta", controller: new UnavailableController());
+			var window = kiosk.Attach(new ScreenResolutionConfiguration { Width = width, Height = height },
+									  viewModel => viewModel.IsLockerOperational == false && viewModel.ShowMessage);
+			Assert.Equal("Paketomat trenutno nije u funkciji.", kiosk.ViewModel.Message);
+			Assert.True(kiosk.ViewModel.IsMessageTouchThrough);
+
+			var page = window.GetVisualDescendants().OfType<DockPanel>().First(d => Grid.GetRow(d) == 1 && d.Parent is Grid);
+			Assert.False(page.IsEffectivelyEnabled, "stranica mora biti ugašena dok paketomat nije u funkciji");
+			AssertTouchReaches(window, "Header.Home");
+
+			Tap(window, AssertTouchReaches(window, "Header.Language"));
+			Assert.True(kiosk.ViewModel.ShowLanguageSelector);
+			Tap(window, AssertTouchReaches(window, "Language.en"));
+			Pump(TimeSpan.FromMilliseconds(200));
+			Assert.False(kiosk.ViewModel.ShowLanguageSelector);
+			Assert.Equal("The locker is unavailable.", kiosk.ViewModel.Message);
+			Assert.True(kiosk.ViewModel.IsMessageTouchThrough);
+			Assert.Empty(bindingErrors.Messages);
+		}
+
+		/// <summary>Kontrola je uključena, a dodir u njenom centru stiže baš do nje (ništa je ne prekriva); vraća centar.</summary>
+		private static Point AssertTouchReaches(Window window, string automationId)
+		{
+			var control = FindByAutomationId(window, automationId);
+			Assert.True(control is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }, $"{automationId} nije prikazan ili je ugašen");
+			var center = control!.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+			var hit = window.InputHitTest(center) as Visual;
+			Assert.True(hit != null && (hit == control || hit.GetVisualAncestors().Contains(control)),
+						$"dodir u centru {automationId} stiže do {hit?.GetType().Name ?? "ničega"}");
+			return center;
+		}
+
 		/// <summary>Nepodešen paketomat (poruka bez kiosk-a, može danima): čuvar je uvek dozvoljen.</summary>
 		[AvaloniaFact]
 		public void Screen_saver_covers_waiting_for_configuration_message()

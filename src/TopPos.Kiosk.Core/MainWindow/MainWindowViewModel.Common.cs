@@ -55,6 +55,8 @@ namespace TopPos.Kiosk.ViewModels
 		private bool _doorWatcherStopped;
 		// Poruka o stanju paketomata (inicijalizacija, van funkcije) — povratak operativnosti skida samo nju, ne poruku toka.
 		private volatile string? _lockerStatusMessage;
+		// Ključ poruke o stanju paketomata: posle promene jezika poruka se prevodi ponovo.
+		private volatile string? _lockerStatusMessageKey;
 
 		// Faza 5 — per-flow activatori (drže svoje stranice/VM-ove i OnEntry handlere).
 		private readonly RecipientFlowActivator _recipientActivator;
@@ -266,8 +268,8 @@ namespace TopPos.Kiosk.ViewModels
 			_coordinator.OwnerChanged += SyncDoorWatcherWithOwner;
 			SyncDoorWatcherWithOwner();
 
-			_lockerStatusMessage = this["General.LockerInitialization"];
-			var _ = DisplayMessage(_lockerStatusMessage, MessageType.Information, displayTimeInSeconds: 0); // Infinite
+			var initializationMessage = SetLockerStatusMessage("General.LockerInitialization");
+			var _ = DisplayMessage(initializationMessage, MessageType.Information, displayTimeInSeconds: 0); // Infinite
 		}
 
 		/// <summary>
@@ -638,7 +640,7 @@ namespace TopPos.Kiosk.ViewModels
 				_statusSource.SetOperational(isLockerOperational); // spoljni nadzor: operativnost u status.lock i statusu za Agenta
 				_logger?.LogWarning($"{nameof(OnLockerStatusChanged)}: status paketomata je promenjen. Paketomat je u funkciji = [{isLockerOperational}]");
 				if (isLockerOperational != true) {
-					_lockerStatusMessage = this["General.LockerOutOfOrder"];
+					SetLockerStatusMessage("General.LockerOutOfOrder");
 				}
 				// v4: poruka o kvaru prema trenutnom stanju (servisna sesija ima prednost, ApplyLockerStatusMessage).
 				ApplyLockerStatusMessage();
@@ -700,6 +702,20 @@ namespace TopPos.Kiosk.ViewModels
 		/// ekran, pa sesija nije mogla da se koristi). Prikaz ga vezuje umesto <see cref="IsLockerOperational"/>.
 		/// </summary>
 		public bool IsKioskInputEnabled => this.IsLockerOperational == true || _isRemoteServiceShown;
+
+		private string SetLockerStatusMessage(string key)
+		{
+			var message = this[key];
+			_lockerStatusMessageKey = key;
+			_lockerStatusMessage = message;
+			return message;
+		}
+
+		/// <summary>
+		/// Prikazana je poruka o stanju paketomata (van funkcije, inicijalizacija): sloj poruke propušta dodir do zaglavlja (Home,
+		/// jezik), a stranica je ugašena (<see cref="IsKioskInputEnabled"/>). Poruke toka i dalje zaustavljaju dodir.
+		/// </summary>
+		public bool IsMessageTouchThrough => _showMessage && _message != null && _message == _lockerStatusMessage;
 
 		// Dok je servisna sesija prikazana, poruka o kvaru je sklonjena; posle nje se vraća ako je paketomat i dalje van funkcije.
 		private void OnRemoteServiceShown(bool shown)
@@ -884,7 +900,9 @@ namespace TopPos.Kiosk.ViewModels
 		public bool ShowMessage {
 			get => _showMessage;
 			set {
-				SetProperty(ref _showMessage, value);
+				if (SetProperty(ref _showMessage, value)) {
+					OnPropertyChanged(nameof(IsMessageTouchThrough));
+				}
 			}
 		}
 
@@ -892,7 +910,9 @@ namespace TopPos.Kiosk.ViewModels
 		public string? Message {
 			get => _message;
 			set {
-				SetProperty(ref _message, value);
+				if (SetProperty(ref _message, value)) {
+					OnPropertyChanged(nameof(IsMessageTouchThrough));
+				}
 			}
 		}
 
@@ -1311,6 +1331,18 @@ namespace TopPos.Kiosk.ViewModels
 		{
 			base.OnLanguageChanged();
 			OnPropertyChanged(nameof(TechnicalSupportContact));
+			// Prikazana poruka o stanju paketomata prelazi na izabrani jezik (jezik se menja i dok paketomat nije u funkciji).
+			UIThreadSwitcher.RunOnUiThread(() => {
+				if (_lockerStatusMessageKey is not { } key) {
+					return;
+				}
+				var previous = _lockerStatusMessage;
+				_lockerStatusMessage = this[key];
+				if (previous != null && this.Message == previous) {
+					this.Message = _lockerStatusMessage;
+				}
+				OnPropertyChanged(nameof(IsMessageTouchThrough));
+			});
 		}
 	}
 }

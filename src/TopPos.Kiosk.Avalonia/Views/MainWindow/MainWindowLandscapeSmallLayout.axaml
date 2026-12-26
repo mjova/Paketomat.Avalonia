@@ -47,8 +47,8 @@
 			</DockPanel>
 		</Grid>
 
-		<!-- Koraci i tekuća stranica -->
-		<DockPanel Grid.Row="1">
+		<!-- Koraci i tekuća stranica: ugašeni dok paketomat nije u funkciji (zaglavlje sa Home i jezikom ostaje uključeno). -->
+		<DockPanel Grid.Row="1" IsEnabled="{Binding IsKioskInputEnabled}">
 			<Border DockPanel.Dock="Top"
 					IsVisible="{Binding IsPageChromeVisible}"
 					Background="{DynamicResource StepsBackgroundColor}"
