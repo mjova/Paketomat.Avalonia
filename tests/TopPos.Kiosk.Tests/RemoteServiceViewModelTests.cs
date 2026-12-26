@@ -49,7 +49,8 @@ namespace TopPos.Kiosk.Tests
 
 		private async Task<(RemoteServiceViewModel Vm, RemoteServiceSession Session)> Start(IReadOnlyList<LayoutBox>? layout = null,
 																							string kind = RemoteServiceKinds.RemoteService,
-																							RemoteServiceViewModel? vm = null, string sessionId = "s1")
+																							RemoteServiceViewModel? vm = null, string sessionId = "s1",
+																							TimeSpan? doorScanInterval = null)
 		{
 			var journal = new AgentOperationJournal(_dir.FullName, logger: null);
 			journal.Initialize(RemoteServiceManager.Recoverers);
@@ -62,6 +63,7 @@ namespace TopPos.Kiosk.Tests
 															LockerBoxCount = 16,
 															Layout = courier ? [] : layout ?? [Box(1, BoxSizes.L, 1, 1), Box(2, BoxSizes.S, 1, 2), Box(9, BoxSizes.M, 2, 1)],
 															UnavailableModulesAtStart = [2],
+															DoorScanInterval = doorScanInterval,
 														}, _controller, journal, new KioskStatusSource("112", logger: null), logger: null);
 			await session.StartAsync();
 			vm ??= new RemoteServiceViewModel(_scanner, _languages, "112", logger: null);
@@ -147,6 +149,31 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal("otvoreno", byDoor[1].StatusText);
 			Assert.Equal(RemoteServiceBoxState.NotOpened, byDoor[9].State);
 			Assert.All(session.GetResult().Openings, o => Assert.Equal(DoorOpenSources.Screen, o.Source));
+		}
+
+		[Fact]
+		public async Task Opened_door_is_shown_closed_after_door_scan_reads_it_closed()
+		{
+			_controller.SetOpen(1, true);
+			var (vm, session) = await Start(doorScanInterval: TimeSpan.FromMilliseconds(10));
+			session.StartDoorScan();
+			await vm.Keypad.HandleCodeConfirmed!(__code);
+			var byDoor = vm.Boxes.ToDictionary(b => b.DoorNumber);
+
+			byDoor[1].TapCommand.Execute(null);
+			await WaitUntilAsync(() => byDoor[1].State == RemoteServiceBoxState.Open);
+			await Task.Delay(200);      // praćenje čita otvorena vrata: prikaz ostaje „otvoreno"
+			Assert.Equal(RemoteServiceBoxState.Open, byDoor[1].State);
+
+			_controller.SetOpen(1, false);
+			await WaitUntilAsync(() => byDoor[1].State == RemoteServiceBoxState.Closed);
+			Assert.Equal("zatvoreno", byDoor[1].StatusText);
+			Assert.Equal(RemoteServiceBoxState.NotOpened, byDoor[2].State);
+			Assert.Empty(session.DoorsPossiblyOpen());
+
+			byDoor[1].TapCommand.Execute(null);     // ponovo otvorena: opet „otvoreno" dok se ne očita zatvoreno
+			_controller.SetOpen(1, true);
+			await WaitUntilAsync(() => byDoor[1].State == RemoteServiceBoxState.Open);
 		}
 
 		[Fact]

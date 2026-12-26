@@ -173,6 +173,7 @@
     "RemoteServicePage.EndPromptDoorsOpen": "Vrata koja možda nisu zatvorena: %s. Dodirnite „Potvrdi kraj“ da završite sesiju.",
     "RemoteServicePage.Box.Opening": "otvaram…",
     "RemoteServicePage.Box.Open": "otvoreno",
+    "RemoteServicePage.Box.Closed": "zatvoreno",
     "RemoteServicePage.Box.DidNotOpen": "ne otvara se",
     "RemoteServicePage.Box.Unknown": "nepoznato",
     "RemoteServicePage.Box.ModuleUnavailable": "modul ne radi",

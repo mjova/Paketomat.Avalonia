@@ -173,6 +173,7 @@
     "RemoteServicePage.EndPromptDoorsOpen": "Doors that may not be closed: %s. Tap \"Confirm end\" to end the session.",
     "RemoteServicePage.Box.Opening": "opening…",
     "RemoteServicePage.Box.Open": "open",
+    "RemoteServicePage.Box.Closed": "closed",
     "RemoteServicePage.Box.DidNotOpen": "did not open",
     "RemoteServicePage.Box.Unknown": "unknown",
     "RemoteServicePage.Box.ModuleUnavailable": "module down",

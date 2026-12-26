@@ -374,10 +374,16 @@ namespace TopPos.Kiosk.ViewModels
 				this.LastOpeningText = lastOpening == null ? null : LastOpeningTextOf(lastOpening);
 
 				var outcomes = session.LastOutcomeByDoor;
+				var doorStates = session.DoorStateByDoor;
 				foreach (var box in _boxesByDoor.Values) {
 					var state = box.DoorNumber == doorInProgress ? RemoteServiceBoxState.Opening
 							  : outcomes.TryGetValue(box.DoorNumber, out var outcome) ? StateOf(outcome)
 							  : RemoteServiceBoxState.NotOpened;
+					// Otvorena (ili možda otvorena) vrata koja je praćenje posle toga očitalo kao zatvorena.
+					if (state is RemoteServiceBoxState.Open or RemoteServiceBoxState.Unknown
+						&& doorStates.TryGetValue(box.DoorNumber, out var doorState) && doorState == DoorStateValues.Closed) {
+						state = RemoteServiceBoxState.Closed;
+					}
 					box.SetState(state, StatusTextOf(state));
 				}
 			}
@@ -518,6 +524,7 @@ namespace TopPos.Kiosk.ViewModels
 			RemoteServiceBoxState.NotOpened => "",
 			RemoteServiceBoxState.Opening => this["RemoteServicePage.Box.Opening"],
 			RemoteServiceBoxState.Open => this["RemoteServicePage.Box.Open"],
+			RemoteServiceBoxState.Closed => this["RemoteServicePage.Box.Closed"],
 			RemoteServiceBoxState.DidNotOpen => this["RemoteServicePage.Box.DidNotOpen"],
 			RemoteServiceBoxState.ModuleUnavailable => this["RemoteServicePage.Box.ModuleUnavailable"],
 			RemoteServiceBoxState.NotStarted => this["RemoteServicePage.Box.NotStarted"],
@@ -538,6 +545,8 @@ namespace TopPos.Kiosk.ViewModels
 		NotOpened,
 		Opening,
 		Open,
+		/// <summary>Otvorena u ovoj sesiji, a praćenje vrata ih je posle toga očitalo kao zatvorena.</summary>
+		Closed,
 		/// <summary>Kontroler je javio zatvorena vrata posle komande.</summary>
 		DidNotOpen,
 		/// <summary>Komanda je poslata, odgovor nije stigao: vrata su možda otvorena.</summary>
@@ -558,6 +567,7 @@ namespace TopPos.Kiosk.ViewModels
 		private const string __notOpened = "#EEF1F5";
 		private const string __opening = "#F0D050";
 		private const string __open = "#E05A5A";
+		private const string __closed = "#9FD8A8";
 		private const string __didNotOpen = "#F0A85C";
 		private const string __unknown = "#C4CBD6";
 
@@ -610,6 +620,7 @@ namespace TopPos.Kiosk.ViewModels
 		public string Background => this.State switch {
 			RemoteServiceBoxState.Opening => __opening,
 			RemoteServiceBoxState.Open => __open,
+			RemoteServiceBoxState.Closed => __closed,
 			RemoteServiceBoxState.DidNotOpen => __didNotOpen,
 			RemoteServiceBoxState.NotOpened => __notOpened,
 			_ => __unknown,

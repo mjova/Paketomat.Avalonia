@@ -326,6 +326,14 @@ namespace TopPos.Kiosk.AgentCommunication
 		}
 
 		/// <summary>
+		/// Poslednje poznato stanje vrata koja sesija prati (<see cref="DoorStateValues"/>): stanje iz odgovora na otvaranje, pa
+		/// očitavanje praćenja vrata.
+		/// </summary>
+		public IReadOnlyDictionary<int, string> DoorStateByDoor {
+			get { lock (_lock) { return new Dictionary<int, string>(_doorState); } }
+		}
+
+		/// <summary>
 		/// Vrata koja su po poslednjem poznatom stanju možda otvorena (<see cref="DoorOpenOutcomes.OpenConfirmed"/> ili
 		/// <see cref="DoorOpenOutcomes.OutcomeUnknown"/>); prvi dodir na „Zatvorio sam sva vrata" ih pokazuje.
 		/// </summary>
