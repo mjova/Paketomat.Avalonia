@@ -10,7 +10,10 @@ namespace TopPos.Agent.Contracts
 		/// <summary>GUID koji kiosk pravi za svaki unos; isti ID nosi <see cref="ServiceUnlockResultPayload.AttemptId"/>.</summary>
 		public string AttemptId { get; set; } = "";
 
-		/// <summary>Uneto, tačno kako je otkucano.</summary>
+		/// <summary>
+		/// Uneto, tačno kako je otkucano: <see cref="ServiceUnlockLimits.MinCodeLength"/>..<see cref="ServiceUnlockLimits.MaxCodeLength"/>
+		/// cifara. Izdat ključ ima 8 cifara, ali kiosk šalje i unos druge dužine (Agent ga broji kao pogrešan), da se dužina ne vidi.
+		/// </summary>
 		public string Code { get; set; } = "";
 
 		public DateTimeOffset EnteredAtUtc { get; set; }
@@ -58,8 +61,11 @@ namespace TopPos.Agent.Contracts
 
 	public static class ServiceUnlockLimits
 	{
-		/// <summary>Broj cifara servisnog ključa.</summary>
-		public const int CodeLength = 8;
+		/// <summary>Najmanje cifara unosa: od toliko je „Potvrdi“ aktivno (27.12.2026; izdat ključ ima 8, što se na ekranu ne vidi).</summary>
+		public const int MinCodeLength = 4;
+
+		/// <summary>Najviše cifara unosa.</summary>
+		public const int MaxCodeLength = 12;
 
 		/// <summary>Koliko kiosk čeka <see cref="AgentCommands.ServiceUnlockResult"/> posle slanja pokušaja.</summary>
 		public const int ResultTimeoutSeconds = 5;

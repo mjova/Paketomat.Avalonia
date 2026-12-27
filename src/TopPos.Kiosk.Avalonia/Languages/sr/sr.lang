@@ -30,7 +30,7 @@
     "DeviceStatus.Checking": "Provera...",
     "DeviceStatus.Maintenance": "Održavanje",
     "DeviceStatus.Unlock.Title": "Unesite servisni ključ",
-    "DeviceStatus.Unlock.Placeholder": "(8 cifara)",
+    "DeviceStatus.Unlock.Placeholder": "(ključ)",
     "DeviceStatus.Unlock.Checking": "Proveravam ključ…",
     "DeviceStatus.Unlock.Wrong": "Pogrešan ključ",
     "DeviceStatus.Unlock.TooMany": "Previše pogrešnih unosa",

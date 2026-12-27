@@ -431,9 +431,9 @@ namespace TopPos.E2E.Tests.Scenarios
 				await kiosk.Ui.WaitForAsync("DeviceStatus.Unlock.Title");
 
 				mark = kiosk.Log.Mark();
-				await kiosk.Ui.TypeOnKeypadAsync("11111111");
+				await kiosk.Ui.TypeOnKeypadAsync("1111");	// unos kraći od ključa ide Agentu (dužina se ne vidi, 27.12.2026)
 				await kiosk.Ui.WaitForTextAsync("Pogrešan ključ");
-				Assert.NotEmpty(kiosk.Log.LinesAfter(mark, "ključ „11111111“"));
+				Assert.NotEmpty(kiosk.Log.LinesAfter(mark, "ključ „1111“"));
 				await kiosk.Ui.WaitForAsync("DeviceStatus.Unlock.Title");
 
 				mark = kiosk.Log.Mark();

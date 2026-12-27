@@ -111,7 +111,7 @@ drugi prozor nije pouzdan); zatamnjena pozadina preko celog prozora prima dodire
 							   AutomationProperties.AutomationId="DeviceStatus.UnlockMessage.List"/>
 				</StackPanel>
 
-				<!-- Unos servisnog ključa: 8 cifara; dok Agent proverava, tastatura je zaključana -->
+				<!-- Unos servisnog ključa: 4..12 cifara (dužina ključa se ne vidi); dok Agent proverava, tastatura je zaključana -->
 				<StackPanel Grid.Row="1" IsVisible="{Binding IsUnlockEntryActive}" HorizontalAlignment="Center">
 					<TextBlock Text="{Binding [DeviceStatus.Unlock.Title]}" FontSize="22" Foreground="White" HorizontalAlignment="Center"
 							   AutomationProperties.AutomationId="DeviceStatus.Unlock.Title"/>

@@ -497,7 +497,7 @@ namespace TopPos.Kiosk.Tests
 			Assert.True(vm.IsUnlockEntryActive);
 			Assert.False(vm.CanStartMaintenance);
 
-			Type(vm.UnlockKeypad, "1234");          // kraći ključ se ne šalje
+			Type(vm.UnlockKeypad, "123");           // ispod 4 cifre „Potvrdi“ ne radi
 			Assert.Empty(agent.Sent);
 			vm.UnlockKeypad.Clear();
 			Type(vm.UnlockKeypad, __key);
@@ -533,6 +533,41 @@ namespace TopPos.Kiosk.Tests
 
 			Assert.Equal(AgentResultCodes.InvalidRequest, unlock.HandleResult(1, Result(attempt.AttemptId, ServiceUnlockResults.Ok)).ResultCode);
 			Assert.Null(vm.UnlockOutcome);
+		}
+
+		[Theory]
+		[InlineData("1234")]
+		[InlineData("123456789012")]
+		public async Task Entry_of_any_length_from_4_to_12_digits_goes_to_agent(string code)
+		{
+			// dužina ključa (8) se ne vidi: Agent unos druge dužine broji kao pogrešan (korisnik 27.12.2026)
+			using var unlock = new ServiceUnlockCoordinator(logger: null);
+			var agent = new Agent();
+			unlock.HandleState(1, Available(), agent.Send);
+			var vm = DeviceStatus(unlock);
+			vm.MaintenanceCommand.Execute(null);
+
+			Type(vm.UnlockKeypad, code);
+			var attempt = await agent.NextAsync();
+			Assert.Equal(code, attempt.Code);
+			unlock.HandleResult(1, Result(attempt.AttemptId, ServiceUnlockResults.Wrong));
+			await WaitUntilAsync(() => vm.UnlockMessage == vm["DeviceStatus.Unlock.Wrong"]);
+			Assert.True(vm.IsUnlockEntryActive);
+		}
+
+		[Fact]
+		public void Keypad_accepts_at_most_12_digits()
+		{
+			using var unlock = new ServiceUnlockCoordinator(logger: null);
+			unlock.HandleState(1, Available(), _ => true);
+			var vm = DeviceStatus(unlock);
+			vm.MaintenanceCommand.Execute(null);
+
+			foreach (var digit in "1234567890123") {
+				vm.UnlockKeypad.KeyInputCommand.Execute($"{digit}");
+			}
+
+			Assert.Equal("123456789012", vm.UnlockKeypad.Code);
 		}
 
 		[Fact]

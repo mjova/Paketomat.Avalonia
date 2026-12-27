@@ -63,8 +63,9 @@ namespace TopPos.Kiosk.ViewModels
 			this.CloseCommand = new RelayCommand(_ => Close());
 			_serviceUnlock = serviceUnlock;
 			this.UnlockKeypad = new NumericKeypadViewModel(languageManager, "DeviceStatus.Unlock.Placeholder") {
-				RequiredCodeLength = ServiceUnlockLimits.CodeLength,
-				MaximumCodeLength = ServiceUnlockLimits.CodeLength,
+				// Ne otkriva dužinu ključa (8): potvrda od 4 cifre, unos do 12; svaki takav unos proverava Agent.
+				MinimumCodeLength = ServiceUnlockLimits.MinCodeLength,
+				MaximumCodeLength = ServiceUnlockLimits.MaxCodeLength,
 				HandleCodeConfirmed = SubmitUnlockAsync,
 			};
 			this.MaintenanceCommand = new RelayCommand(_ => OpenUnlockEntry());
@@ -180,7 +181,7 @@ namespace TopPos.Kiosk.ViewModels
 
 		private async ValueTask<bool> SubmitUnlockAsync(string code)
 		{
-			if (_serviceUnlock == null || _isUnlockChecking || code.Length != ServiceUnlockLimits.CodeLength || _ctsUnlock is not { } cts) {
+			if (_serviceUnlock == null || _isUnlockChecking || code.Length is < ServiceUnlockLimits.MinCodeLength or > ServiceUnlockLimits.MaxCodeLength || _ctsUnlock is not { } cts) {
 				return false;
 			}
 			_submitInFlight = true;

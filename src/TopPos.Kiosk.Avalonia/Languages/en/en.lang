@@ -30,7 +30,7 @@
     "DeviceStatus.Checking": "Checking...",
     "DeviceStatus.Maintenance": "Maintenance",
     "DeviceStatus.Unlock.Title": "Enter the service key",
-    "DeviceStatus.Unlock.Placeholder": "(8 digits)",
+    "DeviceStatus.Unlock.Placeholder": "(key)",
     "DeviceStatus.Unlock.Checking": "Checking the key…",
     "DeviceStatus.Unlock.Wrong": "Wrong key",
     "DeviceStatus.Unlock.TooMany": "Too many wrong entries",
