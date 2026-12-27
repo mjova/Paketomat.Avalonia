@@ -539,18 +539,22 @@ namespace TopPos.Kiosk.Tests
 		public async Task Journal_that_cannot_write_means_NotStarted_and_no_controller_call()
 		{
 			var controller = new FakeController(8);
-			var journal = new AgentOperationJournal("", logger: null, _time);
-			var session = Create(controller, journal);
-			Assert.False(await session.StartAsync());
+			var notStarted = Create(controller, new AgentOperationJournal("", logger: null, _time));
+			Assert.False(await notStarted.StartAsync());
 			Assert.Null(_status.Current.ActiveOperationId);
-			await session.SubmitPresenceCodeAsync(__code);
+			// Početak bez potvrde na disku ne otvara ništa.
+			Assert.Equal(AgentResultCodes.NotReady, (await notStarted.StartOpenDoorsAsync([1], false, DoorOpenSources.Portal)).ResultCode);
+
+			var journal = OpenJournal();
+			var session = await Active(controller, journal);
+			journal.FailWrite = _ => true;    // disk otkaže posle početka: namera se ne upisuje, pa se vrata ne otvaraju
 
 			await OpenAndWait(session, [1, 2]);
 
-			var outcomes = Outcomes(session.GetResult());
-			Assert.Equal(DoorOpenOutcomes.NotStarted, outcomes[1]);
-			Assert.Equal(DoorOpenOutcomes.NotStarted, outcomes[2]);
+			Assert.Equal(DoorOpenOutcomes.NotStarted, session.LastOutcomeByDoor[1]);
+			Assert.Equal(DoorOpenOutcomes.NotStarted, session.LastOutcomeByDoor[2]);
 			Assert.Empty(controller.Opened);
+			journal.FailWrite = null;
 		}
 
 		[Fact]
@@ -859,6 +863,23 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(!entered, record.StartPending);
 			Assert.Equal(entered ? AgentResultCodes.Completed : AgentResultCodes.OutcomeUnknown, record.ResultCode);
 			Assert.Equal(RemoteServiceEndModes.ProcessRestart, record.Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!.EndMode);
+		}
+
+		[Theory]
+		[InlineData(DoorOpenSources.Screen)]
+		[InlineData(DoorOpenSources.Portal)]
+		public async Task Local_service_opens_nothing_before_its_start_is_confirmed(string source)
+		{
+			var controller = new FakeController(8);
+			var session = Create(controller, kind: RemoteServiceKinds.LocalService);
+			Assert.True(await session.StartAsync());
+			Assert.Equal(RemoteServicePhases.Active, session.Phase);
+
+			Assert.Equal(AgentResultCodes.NotReady, (await session.StartOpenDoorsAsync([1], false, source)).ResultCode);
+
+			await session.MarkWorkflowEnteredAsync();
+			await OpenAndWait(session, [1]);
+			Assert.Equal([1], controller.Opened);
 		}
 
 		[Fact]

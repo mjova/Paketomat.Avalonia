@@ -520,6 +520,14 @@ namespace TopPos.Kiosk.Tests
 				RequestId = "corrupt", Command = AgentCommands.BeginRemoteService, ResultCode = AgentResultCodes.Completed,
 				Result = JsonSerializer.SerializeToElement(new { openings = "nije niz" }),
 			});
+			await restarted.Journal.SaveAsync(new AgentOperationRecord {
+				RequestId = "corrupt-null", Command = AgentCommands.BeginRemoteService, ResultCode = AgentResultCodes.Completed,
+				Result = JsonSerializer.SerializeToElement(new { openings = new object?[] { null } }),
+			});
+			await restarted.Journal.SaveAsync(new AgentOperationRecord {
+				RequestId = "corrupt-none", Command = AgentCommands.BeginRemoteService, ResultCode = AgentResultCodes.Completed,
+				Result = JsonSerializer.SerializeToElement(new { openings = (object?)null }),
+			});
 			var after = await restarted.Send(restarted.Result(open.RequestId));
 			Assert.Equal(AgentResultCodes.ResultNotFound, (await restarted.Send(restarted.Result("nepoznat"))).ResultCode);
 
@@ -566,6 +574,130 @@ namespace TopPos.Kiosk.Tests
 			journal.FailWrite = null;
 			var restarted = await StartKiosk();
 			Assert.Equal(AgentResultCodes.OutcomeUnknown, (await restarted.Send(restarted.Result(begin.RequestId))).ResultCode);
+		}
+
+		[Fact]
+		public async Task Local_start_whose_confirmation_is_not_written_ends_without_reading_doors()
+		{
+			AgentOperationJournal? journal = null;
+			var k = await StartKiosk(wrapHost: host => new AfterEntryHost(host, _ => { journal!.FailWrite = _ => true; return Task.CompletedTask; }));
+			journal = k.Journal;
+
+			Assert.Equal(AgentResultCodes.InternalError, (await BeginLocal(k, attemptId: "attempt-12")).ResultCode);
+			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
+			Assert.Empty(k.Controller.CheckedModules);    // ništa nije otvarano pre potvrde, pa se ni ne čita
+			Assert.Null((await k.Send(k.Result("attempt-12"))).Result);
+			journal.FailWrite = null;
+		}
+
+		[Fact]
+		public async Task Screen_end_before_confirmation_whose_end_is_not_written_did_not_start()
+		{
+			AgentOperationJournal? journal = null;
+			var k = await StartKiosk(wrapHost: host => new AfterEntryHost(host, session => {
+				journal!.FailWrite = _ => true;
+				_ = session.EndFromScreenAsync();
+				return Task.CompletedTask;
+			}));
+			journal = k.Journal;
+
+			// Na disku je samo nepotvrđen početak (posle pada OutcomeUnknown), pa Agent ne sme da dobije „počela“.
+			var started = await BeginLocal(k, attemptId: "attempt-13");
+			Assert.Equal(AgentResultCodes.InternalError, started.ResultCode);
+			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
+			var asked = await k.Send(k.Result("attempt-13"));
+			Assert.Equal(AgentResultCodes.InternalError, asked.ResultCode);
+			Assert.Null(asked.Result);
+			Assert.Empty(k.Controller.CheckedModules);    // početak nije potvrđen, ništa nije otvarano, pa se vrata ne čitaju
+
+			journal.FailWrite = null;
+			var restarted = await StartKiosk();
+			Assert.Equal(AgentResultCodes.OutcomeUnknown, (await restarted.Send(restarted.Result("attempt-13"))).ResultCode);
+		}
+
+		[Fact]
+		public async Task Opening_whose_record_is_never_written_is_OutcomeUnknown_after_session_end()
+		{
+			var k = await StartKiosk();
+			var sessionId = await k.BeginActive();
+			k.Journal.FailWrite = r => r.Command == AgentCommands.OpenDoors && r.ResultCode != AgentResultCodes.InProgress;
+			var open = k.Open(sessionId, [3]);
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(open)).ResultCode);
+			await WaitUntilAsync(() => k.Manager.Current?.IsOpening == false);
+
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.End(sessionId))).ResultCode);
+
+			// Isto kao posle restarta: završni zapis nije na disku, pa otvaranje nije „završeno“.
+			var after = await k.Send(k.Result(open.RequestId));
+			Assert.Equal(AgentResultCodes.OutcomeUnknown, after.ResultCode);
+			Assert.False(Read<OpenDoorsResult>(after).Finished);
+			k.Journal.FailWrite = null;
+		}
+
+		[Fact]
+		public async Task Start_confirmed_by_an_earlier_save_is_not_refused_when_later_saves_fail()
+		{
+			AgentOperationJournal? journal = null;
+			var k = await StartKiosk(wrapHost: host => new AfterEntryHost(host, async session => {
+				// Prijava kodom upiše zapis bez oznake (potvrda je na disku), a tek posle toga disk otkaže.
+				Assert.Equal(PresenceCodeResult.Accepted, await session.SubmitPresenceCodeAsync(__code));
+				journal!.FailWrite = _ => true;
+			}));
+			journal = k.Journal;
+			var begin = k.Begin();
+
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(begin)).ResultCode);
+			Assert.NotNull(k.Manager.Current);
+			Assert.True(k.Manager.Current!.IsStartConfirmed);
+
+			journal.FailWrite = null;
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.End(begin.RequestId))).ResultCode);
+		}
+
+		[Fact]
+		public async Task Opening_record_whose_session_record_is_corrupt_is_still_answered()
+		{
+			var k = await StartKiosk();
+			await k.Journal.SaveAsync(new AgentOperationRecord {
+				RequestId = "s-corrupt", Command = AgentCommands.BeginRemoteService, ResultCode = AgentResultCodes.Completed,
+				Result = JsonSerializer.SerializeToElement(new { sessionId = "s-corrupt", openings = new object?[] { null } }),
+			});
+			await k.Journal.SaveAsync(new AgentOperationRecord {
+				RequestId = "o-1", Command = AgentCommands.OpenDoors, ResultCode = AgentResultCodes.OutcomeUnknown,
+				Result = JsonSerializer.SerializeToElement(new OpenDoorsResult { SessionId = "s-corrupt", Finished = false }, AgentJson.Options),
+			});
+
+			var answer = await k.Send(k.Result("o-1"));
+
+			Assert.Equal(AgentResultCodes.OutcomeUnknown, answer.ResultCode);
+			Assert.Empty(Read<OpenDoorsResult>(answer).Openings);
+			// I direktan upit za tu sesiju: konačan zapis, ne NotReady.
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.Result("s-corrupt"))).ResultCode);
+		}
+
+		[Fact]
+		public async Task Unfinished_opening_reports_door_outcomes_as_on_disk_like_after_restart()
+		{
+			var k = await StartKiosk();
+			var sessionId = await k.BeginActive();
+			// Disk otkaže posle upisa namere, a pre ishoda: kontroler potvrdi otvaranje samo u memoriji.
+			k.Controller.BeforeOpen = _ => { k.Journal.FailWrite = _ => true; return Task.CompletedTask; };
+			var open = k.Open(sessionId, [3]);
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(open)).ResultCode);
+			await WaitUntilAsync(() => k.Manager.Current?.IsOpening == false);
+			Assert.Equal(DoorOpenOutcomes.OpenConfirmed, k.Manager.Current!.LastOutcomeByDoor[3]);
+			Assert.Equal(AgentResultCodes.Completed, (await k.Send(k.End(sessionId))).ResultCode);
+
+			var before = await k.Send(k.Result(open.RequestId));
+			k.Journal.FailWrite = null;
+			var restarted = await StartKiosk();
+			var after = await restarted.Send(restarted.Result(open.RequestId));
+
+			Assert.Equal(AgentResultCodes.OutcomeUnknown, before.ResultCode);
+			Assert.Equal(after.ResultCode, before.ResultCode);
+			Assert.Equal(Read<OpenDoorsResult>(after).Openings.Select(o => (o.DoorNumber, o.Outcome)),
+						 Read<OpenDoorsResult>(before).Openings.Select(o => (o.DoorNumber, o.Outcome)));
+			Assert.Equal([(3, DoorOpenOutcomes.OutcomeUnknown)], Read<OpenDoorsResult>(before).Openings.Select(o => (o.DoorNumber, o.Outcome)));
 		}
 
 		[Fact]

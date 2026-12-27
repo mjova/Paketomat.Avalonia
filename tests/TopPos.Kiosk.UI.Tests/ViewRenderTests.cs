@@ -131,6 +131,7 @@ namespace TopPos.Kiosk.UI.Tests
 																	  Box(9, BoxSizes.M, 2, 1), Box(10, BoxSizes.M, 2, 2), Box(11, BoxSizes.S, 2, 3)],
 														}, new RenderController(), journal, null, logger: null);
 			Assert.True(session.StartAsync().GetAwaiter().GetResult());
+			Assert.True(session.MarkWorkflowEnteredAsync().GetAwaiter().GetResult());
 			var vm = new RemoteServiceViewModel(Scanner(), languages, "DX000111", null);
 			vm.Bind(session);
 			if (local) {

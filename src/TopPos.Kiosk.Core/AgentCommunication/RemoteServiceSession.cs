@@ -158,6 +158,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		private bool _startAborted;      // početak nije uspeo (workflow ga nije prihvatio ili potvrda nije upisana)
 		private bool _endSettled;        // kraj je upisan (ili su ponavljanja iscrpljena) i objavljen
 		private readonly List<OpenDoorsRun> _unsavedRuns = [];   // otvaranja iz portala čiji završni zapis nije na disku
+		// Završni zapisi otvaranja idu jedan po jedan: ponavljanje ne sme da prepiše ishod koji je kraj sesije već zaključio.
+		private readonly SemaphoreSlim _runSaveGate = new(1, 1);
 		private DateTimeOffset? _endedAt;
 		private int _failedAuthAttempts;
 		private List<int>? _doorsNotClosed;
@@ -206,6 +208,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			public List<DoorOpening> Openings { get; } = [];
 			public bool Finished { get; set; }
 			public bool FinalSaved { get; set; }    // završni zapis komande je na disku
+			public bool FinalUnknown { get; set; }  // kraj sesije ga je zaključio kao OutcomeUnknown (disk ga nema)
 			public DateTimeOffset CreatedUtc { get; set; }
 			public string Fingerprint { get; set; } = "";
 		}
@@ -308,19 +311,25 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// Poziva vlasnik sesije kad je workflow ušao u servisno stanje: od tada teku rokovi (prijava, neaktivnost), a zapis u
 		/// dnevniku gubi oznaku nepotvrđenog početka (<see cref="AgentOperationRecord.StartPending"/>). Upis se ponavlja kao upis
 		/// kraja (<see cref="RemoteServiceSessionOptions.EndSaveRetryDelays"/>); false = prihvatanje nije na disku, pa vlasnik
-		/// završava sesiju kao neuspeo početak (<see cref="FailStartAsync"/>). Sesija koja se već završava (kraj sa ekrana) vraća true.
+		/// završava sesiju kao neuspeo početak (<see cref="FailStartAsync"/>). Sesija koja se već završava (kraj sa ekrana pre
+		/// potvrde) čeka svoj kraj: potvrdu tada nosi upis kraja.
 		/// </summary>
 		public async Task<bool> MarkWorkflowEnteredAsync()
 		{
+			Task<RemoteServiceResult>? ending = null;
 			lock (_lock) {
 				_workflowEntered = true;
 				if (_activated) {
 					return true;
 				}
 				_activated = true;
-				if (_ended != null) {
-					return true;    // kraj upisuje zapis sam
-				}
+				ending = _ended?.Task;
+			}
+			if (ending != null) {
+				await ending.ConfigureAwait(false);
+				return await DecideStartAsync().ConfigureAwait(false);
+			}
+			lock (_lock) {
 				var now = _timeProvider.GetUtcNow();
 				_acceptedAt = now;
 				if (_phase == RemoteServicePhases.Active) {
@@ -336,18 +345,39 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 			bool saved = await SaveSessionAsync().ConfigureAwait(false);
 			foreach (var delay in _options.EndSaveRetryDelays) {
-				if (saved) {
+				if (saved || IsStartConfirmed) {
 					break;
 				}
 				await Task.Delay(delay, _timeProvider).ConfigureAwait(false);
 				saved = await SaveSessionAsync().ConfigureAwait(false);
 			}
-			if (saved) {
+			bool confirmed = await DecideStartAsync().ConfigureAwait(false);
+			if (confirmed) {
 				PublishPersisted();
 			}
 			Changed?.Invoke();
-			return saved;
+			return confirmed;
 		}
+
+		// Jedna odluka o početku, dok nijedan upis nije u toku: potvrđen (bilo koji upis bez oznake je stigao na disk, npr. i
+		// prijava kodom) ili nije počela. „Nije počela" se posle ne menja: kasniji upisi nose oznaku, a kraj ishod InternalError.
+		private async Task<bool> DecideStartAsync()
+		{
+			await _saveGate.WaitAsync().ConfigureAwait(false);
+			try {
+				lock (_lock) {
+					if (!_startConfirmed) {
+						_startAborted = true;
+					}
+					return _startConfirmed;
+				}
+			}
+			finally {
+				_saveGate.Release();
+			}
+		}
+
+		private string NotStartedMessage => $"Dnevnik operacija nije dostupan; {Describe(Kind).ToLowerInvariant()} nije počela.";
 
 		/// <summary>Početna komanda za vrstu sesije: ime zapisa sesije u dnevniku.</summary>
 		public static string StartCommandOf(string kind) => kind switch {
@@ -609,6 +639,10 @@ namespace TopPos.Kiosk.AgentCommunication
 				if (_phase == RemoteServicePhases.Ended || _ended != null) {
 					return new(AgentResultCodes.NoServiceSession, "Servisna sesija je završena.");
 				}
+				if (!_startConfirmed) {
+					// Dok prihvatanje nije na disku, početak još može da ne uspe (FailStartAsync), a tada nijedno otvaranje ne sme da teče.
+					return new(AgentResultCodes.NotReady, "Servisna sesija još počinje.");
+				}
 				if (_phase == RemoteServicePhases.AwaitingTechnician) {
 					return new(AgentResultCodes.TechnicianNotPresent, "Serviser se još nije prijavio na ekranu kioska.");
 				}
@@ -724,10 +758,11 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary>
 		/// Workflow je prihvatio sesiju, ali prihvatanje nije upisano na disk: sesija se završava (rezervacija se oslobađa krajem),
-		/// a zapis i odgovor nose <paramref name="outcome"/>, kao početak koji nije uspeo.
+		/// a zapis i odgovor nose <paramref name="outcome"/>, kao početak koji nije uspeo. Vrata se ne čitaju: pre potvrde se ne
+		/// otvaraju (<see cref="StartOpenDoorsAsync"/>).
 		/// </summary>
 		public Task FailStartAsync((string ResultCode, string Message) outcome)
-			=> EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: outcome, outcomeIfNotSaved: outcome, abortStart: true);
+			=> EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: outcome, outcomeIfNotSaved: outcome, abortStart: true, readDoorsAllowed: false);
 
 		/// <summary>Proverava rok prijave i rok neaktivnosti (ne teče dok otvaranje traje); po isteku završava sesiju.</summary>
 		public async Task CheckDeadlinesAsync()
@@ -966,7 +1001,8 @@ namespace TopPos.Kiosk.AgentCommunication
 						: requestedMode;
 					// Pre prijave ništa nije otvarano, pa se stanje vrata ne čita; ni kad workflow nije prihvatio sesiju (odbijen
 					// početak): čitanje bi ponovo zaustavilo DoorWatcher posle oslobađanja rezervacije.
-					readDoors = _phase == RemoteServicePhases.Active && _workflowEntered && readDoorsAllowed;
+					// Pre potvrde početka vrata se ne otvaraju (StartOpenDoorsAsync), pa nema šta da se čita.
+					readDoors = _phase == RemoteServicePhases.Active && _startConfirmed && readDoorsAllowed;
 					_startAborted |= abortStart;
 					_endMode = mode;
 					_endOutcome = outcome;
@@ -1037,22 +1073,30 @@ namespace TopPos.Kiosk.AgentCommunication
 				await Task.Delay(delay, _timeProvider).ConfigureAwait(false);
 				saved = await SaveSessionAsync().ConfigureAwait(false);
 			}
-			bool replace;
-			lock (_lock) {
-				_endSaved = saved;
-				replace = !saved && _endOutcomeIfNotSaved != null;
-				if (replace) {
-					_endOutcome = _endOutcomeIfNotSaved;
+			// Odluka pod istim gate-om kao DecideStartAsync, posle svih započetih upisa: potvrda početka je možda upravo stigla.
+			await _saveGate.WaitAsync().ConfigureAwait(false);
+			try {
+				lock (_lock) {
+					_endSaved = saved;
+					// Kraj koji nije na disku, a početak nije potvrđen (kraj sa ekrana pre potvrde): na disku je samo nepotvrđen
+					// početak (posle pada OutcomeUnknown), pa je ishod „nije počela“, kao kad potvrda nije upisana.
+					if (!saved && (_endOutcomeIfNotSaved != null || !_startConfirmed)) {
+						_endOutcome = _endOutcomeIfNotSaved ?? (AgentResultCodes.InternalError, NotStartedMessage);
+						_startAborted |= !_startConfirmed;
+					}
 				}
 			}
-			if (replace) {
+			finally {
+				_saveGate.Release();
+			}
+			if (!saved) {
 				// Memorija dnevnika dobija konačan ishod pre objave kraja (SaveAsync menja memoriju i kad upis na disk ne uspe).
 				await SaveSessionAsync().ConfigureAwait(false);
 			}
 			if (!saved) {
 				_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj sesije nije upisan u dnevnik; posle restarta bi bio zaključen kao {RemoteServiceEndModes.ProcessRestart}.");
 			}
-			await SaveUnsavedRunsAsync().ConfigureAwait(false);
+			await SaveUnsavedRunsAsync(final: true).ConfigureAwait(false);
 			lock (_lock) {
 				_endSettled = true;
 			}
@@ -1144,29 +1188,41 @@ namespace TopPos.Kiosk.AgentCommunication
 			finally {
 				lock (_lock) {
 					run.Finished = true;
-					_currentRun = null;
 					_doorInProgress = null;
 					var deadline = _timeProvider.GetUtcNow() + _options.IdleTimeout;
 					if (deadline > _idleDeadline) {
 						_idleDeadline = deadline;
 					}
 				}
+				// Završni zapis pre oslobađanja sesije (_currentRun): kraj sesije (Busy dotle) ga tako uvek vidi upisanog ili u
+				// _unsavedRuns, nikad između.
+				bool unsaved = false;
 				if (run.RequestId != null) {
-					if (await SaveRunAsync(run).ConfigureAwait(false)) {
-						lock (_lock) {
-							run.FinalSaved = true;
+					await _runSaveGate.WaitAsync().ConfigureAwait(false);
+					try {
+						if (await SaveRunAsync(run).ConfigureAwait(false)) {
+							lock (_lock) {
+								run.FinalSaved = true;
+							}
+						}
+						else {
+							_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj otvaranja {run.RequestId} nije upisan u dnevnik; upis se ponavlja.");
+							lock (_lock) {
+								_unsavedRuns.Add(run);
+							}
+							unsaved = true;
 						}
 					}
-					else {
-						_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj otvaranja {run.RequestId} nije upisan u dnevnik; upis se ponavlja.");
-						lock (_lock) {
-							_unsavedRuns.Add(run);
-						}
-						StartSaveRetry();
+					finally {
+						_runSaveGate.Release();
 					}
 				}
 				lock (_lock) {
+					_currentRun = null;
 					WakeScanner();
+				}
+				if (unsaved) {
+					StartSaveRetry();
 				}
 				Changed?.Invoke();
 			}
@@ -1329,20 +1385,35 @@ namespace TopPos.Kiosk.AgentCommunication
 			_status?.SetOperationSequence(SessionId, sequence);
 		}
 
-		// Završni zapisi otvaranja iz portala koji nisu upisani: jedan pokušaj po zapisu.
-		private async Task SaveUnsavedRunsAsync()
+		// Završni zapisi otvaranja iz portala koji nisu upisani: jedan pokušaj po zapisu. final (kraj sesije): zapis koji ni tada
+		// nije upisan ostaje u memoriji dnevnika kao posle restarta (OutcomeUnknown, nije završeno), ne kao Completed koji disk nema.
+		private async Task SaveUnsavedRunsAsync(bool final = false)
 		{
-			List<OpenDoorsRun> runs;
-			lock (_lock) {
-				runs = [.. _unsavedRuns];
-			}
-			foreach (var run in runs) {
-				if (await SaveRunAsync(run).ConfigureAwait(false)) {
-					lock (_lock) {
-						run.FinalSaved = true;
-						_unsavedRuns.Remove(run);
+			await _runSaveGate.WaitAsync().ConfigureAwait(false);
+			try {
+				List<OpenDoorsRun> runs;
+				lock (_lock) {
+					runs = _unsavedRuns.Where(r => !r.FinalSaved && !r.FinalUnknown).ToList();
+				}
+				foreach (var run in runs) {
+					if (await SaveRunAsync(run).ConfigureAwait(false)) {
+						lock (_lock) {
+							run.FinalSaved = true;
+							_unsavedRuns.Remove(run);
+						}
+					}
+					else if (final) {
+						_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj otvaranja {run.RequestId} nije upisan ni na kraju sesije; ishod je nepoznat.");
+						lock (_lock) {
+							run.FinalUnknown = true;
+							_unsavedRuns.Remove(run);
+						}
+						await SaveRunAsync(run, outcomeUnknown: true).ConfigureAwait(false);
 					}
 				}
+			}
+			finally {
+				_runSaveGate.Release();
 			}
 		}
 
@@ -1401,8 +1472,10 @@ namespace TopPos.Kiosk.AgentCommunication
 						RequestId = SessionId,
 						Command = StartCommandOf(Kind),
 						Fingerprint = _options.Fingerprint,
-						ResultCode = !ended ? AgentResultCodes.InProgress : _endOutcome?.ResultCode ?? AgentResultCodes.Completed,
-						Message = !ended ? null : _endOutcome?.Message ?? $"{Describe(Kind)} je završena ({_endMode}).",
+						// Početak koji nije potvrđen (DecideStartAsync) i kraj sa ekrana posle toga: „nije počela", ne Completed.
+						ResultCode = !ended ? AgentResultCodes.InProgress
+							: _endOutcome?.ResultCode ?? (_startAborted ? AgentResultCodes.InternalError : AgentResultCodes.Completed),
+						Message = !ended ? null : _endOutcome?.Message ?? (_startAborted ? NotStartedMessage : $"{Describe(Kind)} je završena ({_endMode})."),
 						Result = AgentJson.ToResult(BuildFullResult(includePending: true)),
 						CreatedUtc = _startedAt,
 						StartPending = !_workflowEntered || _startAborted,
@@ -1423,16 +1496,21 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 		}
 
-		private async Task<bool> SaveRunAsync(OpenDoorsRun run)
+		private async Task<bool> SaveRunAsync(OpenDoorsRun run, bool outcomeUnknown = false)
 		{
 			AgentOperationRecord record;
 			lock (_lock) {
+				var result = BuildRunResult(run);
+				if (outcomeUnknown) {
+					result.Finished = false;
+				}
 				record = new AgentOperationRecord {
 					RequestId = run.RequestId!,
 					Command = AgentCommands.OpenDoors,
 					Fingerprint = run.Fingerprint,
-					ResultCode = run.Finished ? AgentResultCodes.Completed : AgentResultCodes.InProgress,
-					Result = AgentJson.ToResult(BuildRunResult(run)),
+					ResultCode = outcomeUnknown ? AgentResultCodes.OutcomeUnknown : run.Finished ? AgentResultCodes.Completed : AgentResultCodes.InProgress,
+					Message = outcomeUnknown ? "Završni zapis otvaranja nije upisan na disk; ishod je nepoznat (kao posle restarta)." : null,
+					Result = AgentJson.ToResult(result),
 					CreatedUtc = run.CreatedUtc,
 				};
 			}
@@ -1466,7 +1544,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			var openings = run.Openings.OrderBy(o => o.Sequence).ToList();
 			// Završeno je tek kad je završni zapis komande na disku (njega čita i GetCommandResult posle restarta); do tada ishodi
 			// koliko ih je upisano u zapis sesije.
-			if (agentView && !_endSettled && !run.FinalSaved) {
+			if (agentView && !run.FinalSaved) {
 				int persisted = _persisted?.LastSequence ?? 0;
 				return new() { SessionId = SessionId, Finished = false, Openings = openings.Where(o => o.Sequence <= persisted).Select(Copy).ToList() };
 			}

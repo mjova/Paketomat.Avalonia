@@ -75,6 +75,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		private readonly ILogger? _logger;
 		private readonly Lock _lock = new();
 		private readonly Dictionary<string, AgentOperationRecord> _records = new(StringComparer.Ordinal);
+		// Poslednja verzija svakog zapisa koja je stigla na disk (ono što bi posle pada učitao Initialize).
+		private readonly Dictionary<string, AgentOperationRecord> _onDisk = new(StringComparer.Ordinal);
 		// Serijalizuje upise na disk; memorija se menja odmah, pod _lock-om.
 		private readonly SemaphoreSlim _writeGate = new(1, 1);
 
@@ -120,6 +122,9 @@ namespace TopPos.Kiosk.AgentCommunication
 					Delete(file, record);
 					continue;
 				}
+				lock (_lock) {
+					_onDisk[record.RequestId] = record;
+				}
 				if (!record.IsFinished) {
 					record = Recover(record, recoverers);
 					recovered.Add(record);
@@ -149,6 +154,17 @@ namespace TopPos.Kiosk.AgentCommunication
 		{
 			lock (_lock) {
 				return _records.TryGetValue(requestId, out record!);
+			}
+		}
+
+		/// <summary>
+		/// Poslednja verzija zapisa koja je upisana na disk; može biti starija od <see cref="TryGet"/> kad upis nije uspeo. Za
+		/// odgovor koji posle restarta mora ostati isti.
+		/// </summary>
+		public bool TryGetOnDisk(string requestId, out AgentOperationRecord record)
+		{
+			lock (_lock) {
+				return _onDisk.TryGetValue(requestId, out record!);
 			}
 		}
 
@@ -292,6 +308,9 @@ namespace TopPos.Kiosk.AgentCommunication
 					stream.Flush(flushToDisk: true);
 				}
 				await ReplaceFile(tempPath, path).ConfigureAwait(false);
+				lock (_lock) {
+					_onDisk[record.RequestId] = record;
+				}
 				return true;
 			}
 			catch (Exception ex) {

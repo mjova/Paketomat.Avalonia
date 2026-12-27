@@ -66,6 +66,7 @@ namespace TopPos.Kiosk.Tests
 															DoorScanInterval = doorScanInterval,
 														}, _controller, journal, new KioskStatusSource("112", logger: null), logger: null);
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 			vm ??= new RemoteServiceViewModel(_scanner, _languages, "112", logger: null);
 			vm.Bind(session);
 			vm.Activate();
