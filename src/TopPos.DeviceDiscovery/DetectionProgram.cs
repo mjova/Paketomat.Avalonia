@@ -65,7 +65,7 @@ namespace TopPos.DeviceDiscovery
 				}
 
 				var ports = options.SerialPorts.Count > 0
-								? DistinctDevices(options.SerialPorts.Select(port => new SerialPortInfo(port, ResolveDevice(port), "zadat")))
+								? DistinctDevices(options.SerialPorts.Select(port => new SerialPortInfo(port, SerialDevicePath.Resolve(port), "zadat")))
 								: PlatformServices.ListSerialPorts();
 
 				var networkScan = new NetworkScan(NetworkRanges.OwnSubnets(), options.Ranges.SelectMany(NetworkRanges.ParseRange).ToList(), options.TcpPort);
@@ -202,16 +202,6 @@ namespace TopPos.DeviceDiscovery
 		/// <summary>Isti uređaj zadat pod dva imena (npr. by-id i ttyUSB0, COM3 i com3) proba se jednom.</summary>
 		private static List<SerialPortInfo> DistinctDevices(IEnumerable<SerialPortInfo> ports)
 			=> ports.DistinctBy(port => OperatingSystem.IsWindows() ? port.Device.ToUpperInvariant() : port.Device).ToList();
-
-		private static string ResolveDevice(string port)
-		{
-			try {
-				return File.ResolveLinkTarget(port, returnFinalTarget: true)?.FullName ?? port;
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {
-				return port;
-			}
-		}
 
 		private static string? WriteLog(string logDirectory, DetectionReport report, string networkLog)
 		{

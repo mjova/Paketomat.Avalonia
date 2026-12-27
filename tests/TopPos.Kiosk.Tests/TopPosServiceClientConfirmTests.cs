@@ -96,7 +96,7 @@ namespace TopPos.Kiosk.Tests
 
 		[Fact]
 		public async Task Pickup_unreachable_server_is_recoverable()
-			=> Assert.Equal((false, null, true), await ConfirmPickup(Client($"http://127.0.0.1:{ClosedPort()}/")));
+			=> Assert.Equal((false, null, true), await ConfirmPickup(Client($"http://127.0.0.1:{StubHttpServer.ClosedPort()}/")));
 
 		[Theory]
 		[InlineData(HttpStatusCode.BadRequest, false)]
@@ -195,7 +195,7 @@ namespace TopPos.Kiosk.Tests
 
 		[Fact]
 		public async Task Deposit_unreachable_server_is_not_delivered()
-			=> Assert.Equal((DepositConfirmResult.NotDelivered, null), await ConfirmDeposit(Client($"http://127.0.0.1:{ClosedPort()}/")));
+			=> Assert.Equal((DepositConfirmResult.NotDelivered, null), await ConfirmDeposit(Client($"http://127.0.0.1:{StubHttpServer.ClosedPort()}/")));
 
 		[Fact]
 		public async Task Deposit_response_later_than_request_timeout_is_unknown()
@@ -230,16 +230,6 @@ namespace TopPos.Kiosk.Tests
 			_server.DropNextConnections(1);
 			_server.Respond(HttpStatusCode.OK, $"{{\"popunjenBrojPozicije\":{DoorNumber}}}");
 			Assert.Equal((DepositConfirmResult.Confirmed, null), await ConfirmDeposit(Client(_server.BaseUrl, requestTimeout: 5000)));
-		}
-
-		// port na kome sigurno niko ne sluša: zauzme se slobodan, pa odmah oslobodi
-		private static int ClosedPort()
-		{
-			var listener = new TcpListener(IPAddress.Loopback, 0);
-			listener.Start();
-			var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-			listener.Stop();
-			return port;
 		}
 
 		[Fact]

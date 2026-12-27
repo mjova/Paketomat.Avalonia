@@ -224,17 +224,7 @@ namespace TopPos.DeviceDiscovery
 			}
 		}
 
-		private static bool SameDevice(string a, string b) => string.Equals(Resolve(a), Resolve(b), StringComparison.Ordinal);
-
-		private static string Resolve(string port)
-		{
-			try {
-				return File.ResolveLinkTarget(port, returnFinalTarget: true)?.FullName ?? port;
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {
-				return port;
-			}
-		}
+		private static bool SameDevice(string a, string b) => string.Equals(SerialDevicePath.Resolve(a), SerialDevicePath.Resolve(b), StringComparison.Ordinal);
 
 		private static bool IsNetworkController(string type) => type is LockControllerTypes.NCU16L or LockControllerTypes.NCU24L;
 

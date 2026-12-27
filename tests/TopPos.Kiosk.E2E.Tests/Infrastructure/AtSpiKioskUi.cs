@@ -23,7 +23,6 @@ namespace TopPos.E2E.Tests.Infrastructure
 		private const uint CoordScreen = 0, CoordWindow = 1;
 
 		// AtspiStateType (at-spi2-core atspi-constants.h)
-		private const int StateEnabled = 8;
 		private const int StateSensitive = 24;
 		private const int StateShowing = 25;
 		private const int StateVisible = 30;

@@ -23,6 +23,16 @@ namespace TopPos.Kiosk.Tests
 			_ = Task.Run(AcceptLoop);
 		}
 
+		/// <summary>Port na kome sigurno niko ne sluša: zauzme se slobodan, pa odmah oslobodi.</summary>
+		public static int ClosedPort()
+		{
+			var listener = new TcpListener(IPAddress.Loopback, 0);
+			listener.Start();
+			var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+			listener.Stop();
+			return port;
+		}
+
 		public string BaseUrl => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/";
 
 		public string LastRequestLine => Requests.LastOrDefault().RequestLine ?? "";

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 using TopPos.Service;
 using Xunit;
 using R = TopPos.Service.RecipientPickupLookupResult;
@@ -98,7 +97,7 @@ namespace TopPos.Kiosk.Tests
 
 		[Fact]
 		public async Task Unreachable_server_is_no_response()
-			=> Assert.Equal((R.NoResponse, null, null, null), await Lookup(Client($"http://127.0.0.1:{ClosedPort()}/")));
+			=> Assert.Equal((R.NoResponse, null, null, null), await Lookup(Client($"http://127.0.0.1:{StubHttpServer.ClosedPort()}/")));
 
 		// ─── Lokalni tok: iste vrednosti kao pre podele ─────────────────────
 
@@ -120,15 +119,6 @@ namespace TopPos.Kiosk.Tests
 
 		[Fact]
 		public async Task Local_no_response_returns_nothing()
-			=> Assert.Equal((null, null, null), await LocalLookup(Client($"http://127.0.0.1:{ClosedPort()}/")));
-
-		private static int ClosedPort()
-		{
-			var listener = new TcpListener(IPAddress.Loopback, 0);
-			listener.Start();
-			var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-			listener.Stop();
-			return port;
-		}
+			=> Assert.Equal((null, null, null), await LocalLookup(Client($"http://127.0.0.1:{StubHttpServer.ClosedPort()}/")));
 	}
 }

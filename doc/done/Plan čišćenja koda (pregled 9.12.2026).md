@@ -1,15 +1,15 @@
 # Plan čišćenja koda (pregled projekta 9.12.2026)
 
-**Status: backlog.** Nastalo 9.12.2026 iz Codex statičkog pregleda na reviziji `ef9d31f` (dole, sekcije 1–3), dopunjeno
+**Status: urađeno 27.12.2026** (koraci dole; ostalo po odluci iz sekcije 4 ostaje kako jeste). Nastalo 9.12.2026 iz Codex statičkog pregleda na reviziji `ef9d31f` (dole, sekcije 1–3), dopunjeno
 zaključcima Claude-a sa kojima se korisnik složio 9.12.2026 (sekcija 4). Radi se uz sledeću izmenu u istim fajlovima, ne
 kao poseban posao.
 
 ## Koraci (posle odluke korisnika)
 
-- [ ] `DeviceDiscovery`: jedna interna metoda umesto `ConfigurationWriter.Resolve` i `DetectionProgram.ResolveDevice`
+- [x] `DeviceDiscovery`: jedna interna metoda umesto `ConfigurationWriter.Resolve` i `DetectionProgram.ResolveDevice`
       (simbolički link do krajnjeg cilja; testovi: obična putanja, lanac linkova, nedostupan cilj)
-- [ ] `tests/TopPos.Kiosk.E2E.Tests/Infrastructure/AtSpiKioskUi.cs`: obrisati nekorišćenu konstantu `StateEnabled`
-- [ ] `tests/TopPos.Kiosk.Tests`: jedna `ClosedPort` umesto kopija u `TopPosServiceClientConfirmTests` i
+- [x] `tests/TopPos.Kiosk.E2E.Tests/Infrastructure/AtSpiKioskUi.cs`: obrisati nekorišćenu konstantu `StateEnabled`
+- [x] `tests/TopPos.Kiosk.Tests`: jedna `ClosedPort` umesto kopija u `TopPosServiceClientConfirmTests` i
       `TopPosServiceClientRecipientPickupTests`
 
 ---
