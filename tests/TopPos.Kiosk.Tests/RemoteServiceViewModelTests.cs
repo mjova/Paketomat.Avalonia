@@ -359,17 +359,25 @@ namespace TopPos.Kiosk.Tests
 			Assert.Contains("servisni ključ", vm.ActiveTitle);
 			Assert.Equal(3, vm.DoorKeypad.MaximumCodeLength);
 
-			foreach (var invalid in new[] { "17", "100", "1000", "0" }) {
+			foreach (var invalid in new[] { "17", "100", "1000", "1012" }) {
 				Type(vm.DoorKeypad, invalid);
 				Assert.Equal(vm["RemoteServicePage.DoorEntry.Invalid"].Replace("%s", "16"), vm.NoticeText);
 			}
 			Assert.Empty(_controller.Opened);
+
+			vm.DoorKeypad.KeyInputCommand.Execute("0");		// vodeća nula se ne prima
+			Assert.False(vm.DoorKeypad.CanConfirm);
 
 			Type(vm.DoorKeypad, "5");
 			await WaitUntilAsync(() => vm.LastOpeningText != null);
 			Assert.Equal([5], _controller.Opened);
 			Assert.Contains("5", vm.LastOpeningText);
 			Assert.Equal(RemoteServicePhases.Active, session.Phase);
+
+			// „0012“ na 16 vrata: tastatura bez vodećih nula prima „12“; skraćivanje na „001“ bi otvorilo vrata 1 (Codex, 27.12.2026)
+			Type(vm.DoorKeypad, "0012");
+			await WaitUntilAsync(() => _controller.Opened.Count == 2);
+			Assert.Equal([5, 12], _controller.Opened);
 		}
 
 		[Fact]

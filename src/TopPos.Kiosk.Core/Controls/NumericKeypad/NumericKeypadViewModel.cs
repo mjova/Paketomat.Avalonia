@@ -93,6 +93,12 @@ namespace TopPos.Kiosk.ViewModels
 			}
 		}
 
+		/// <summary>
+		/// false: nula na početku unosa se ne prima (broj vrata). Uz <see cref="MaximumCodeLength"/> predugačak broj tada uvek
+		/// ostaje van opsega, umesto da skraćivanjem postane drugi broj („0012“ → „001“ → vrata 1).
+		/// </summary>
+		public bool AllowLeadingZero { get; set; } = true;
+
 		public int? _requiredCodeLength;
 		public int? RequiredCodeLength 
 		{ 
@@ -156,6 +162,9 @@ namespace TopPos.Kiosk.ViewModels
 					return;
 				}
 				if (this.MaximumCodeLength != null && _code?.Length >= this.MaximumCodeLength) {
+					return;
+				}
+				if (!this.AllowLeadingZero && string.IsNullOrEmpty(_code) && input == "0") {
 					return;
 				}
 				this.Code = string.Concat(_code ?? string.Empty, input);

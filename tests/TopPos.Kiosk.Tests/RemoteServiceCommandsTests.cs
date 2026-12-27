@@ -355,9 +355,10 @@ namespace TopPos.Kiosk.Tests
 
 		// ─── LocalService (servisni ključ) ─────────────────────────────────────
 
-		private static async Task<AgentCommandResult> BeginLocal(Kiosk k, List<LayoutBox>? layout = null, string attemptId = "a1", int idle = 600)
+		private static async Task<AgentCommandResult> BeginLocal(Kiosk k, List<LayoutBox>? layout = null, string? attemptId = null, int idle = 600,
+																 Func<bool>? tryCommitStart = null)
 		{
-			var result = k.Manager.BeginLocalService(attemptId, layout, idle);
+			var result = k.Manager.BeginLocalService(attemptId ?? Guid.NewGuid().ToString(), layout, idle, tryCommitStart);
 			return result.Pending is { } pending ? await pending.WaitAsync(__wait) : result;
 		}
 
@@ -375,7 +376,7 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(result.StartedAtUtc, result.AuthenticatedAtUtc);
 			Assert.Equal(0, result.FailedAuthAttempts);
 			Assert.Equal("attempt-1", result.UnlockAttemptId);
-			Assert.True(Guid.TryParse(result.SessionId, out _));
+			Assert.Equal("attempt-1", result.SessionId);		// SessionId = AttemptId (dogovor sa ServiceAgent-om 27.12.2026)
 			Assert.Equal(S.RemoteService, k.M.State);
 			Assert.Equal(RemoteServiceKinds.LocalService, k.Status.Current.Activity);
 			Assert.Equal(result.SessionId, k.Status.Current.ActiveOperationId);
@@ -397,6 +398,44 @@ namespace TopPos.Kiosk.Tests
 			var stored = Read<RemoteServiceResult>(await k.Send(k.Result(result.SessionId)));
 			Assert.Equal(RemoteServiceKinds.LocalService, stored.Kind);
 			Assert.Equal("attempt-1", stored.UnlockAttemptId);
+		}
+
+		[Fact]
+		public async Task Local_service_does_not_start_twice_for_the_same_attempt()
+		{
+			var k = await StartKiosk();
+			var first = Read<RemoteServiceResult>(await BeginLocal(k, attemptId: "attempt-5"));
+			await k.Send(k.End(first.SessionId));
+			await WaitUntilAsync(() => k.C.Owner == null && k.M.State == S.Start);
+
+			Assert.Equal(AgentResultCodes.DuplicateConflict, (await BeginLocal(k, attemptId: "attempt-5")).ResultCode);
+			Assert.Equal(S.Start, k.M.State);
+		}
+
+		/// <summary>
+		/// Rok za početak (servisni ključ) se proverava pri ulasku u workflow (Codex, 27.12.2026): kad je Agent već dobio neuspeh,
+		/// sesija ne počinje ni posle upisa dnevnika; dnevnik nosi isto odbijanje, kontroler se ne dira.
+		/// </summary>
+		[Fact]
+		public async Task Local_service_does_not_enter_workflow_after_start_deadline()
+		{
+			var k = await StartKiosk();
+			int commits = 0;
+
+			var refused = await BeginLocal(k, attemptId: "attempt-7", tryCommitStart: () => { commits++; return false; });
+
+			Assert.Equal(1, commits);
+			Assert.Equal(AgentResultCodes.InternalError, refused.ResultCode);
+			Assert.Contains("Rok za početak", refused.Message);
+			await WaitUntilAsync(() => k.C.Owner == null);
+			Assert.Equal(S.Start, k.M.State);
+			Assert.Null(k.Manager.Current);
+			Assert.Null(k.Status.Current.ActiveOperationId);
+			Assert.True(k.Journal.TryGet("attempt-7", out var record));
+			Assert.Equal(AgentResultCodes.InternalError, record.ResultCode);
+			Assert.Empty(k.Controller.Opened);
+
+			Assert.Equal(AgentResultCodes.Completed, (await BeginLocal(k, attemptId: "attempt-8", tryCommitStart: () => true)).ResultCode);
 		}
 
 		[Fact]

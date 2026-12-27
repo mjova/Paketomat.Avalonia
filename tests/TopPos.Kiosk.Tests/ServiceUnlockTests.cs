@@ -252,6 +252,7 @@ namespace TopPos.Kiosk.Tests
 			var outcome = await submit.WaitAsync(__wait);
 
 			Assert.Equal(AgentResultCodes.InternalError, (await response.Pending!.WaitAsync(__wait)).ResultCode);
+			Assert.True(outcome.IsStartDeclined);		// MainWindowViewModel tada ni ne počinje sesiju
 			Assert.False(outcome.TryBeginStart());
 		}
 
@@ -266,7 +267,8 @@ namespace TopPos.Kiosk.Tests
 			var response = unlock.HandleResult(1, Result(attempt.AttemptId, ServiceUnlockResults.Ok));
 			var outcome = await submit.WaitAsync(__wait);
 
-			Assert.True(outcome.TryBeginStart());
+			Assert.False(outcome.IsStartDeclined);
+			Assert.True(outcome.TryBeginStart());		// guard ulaska u workflow
 			await Task.Delay(300);                  // rok prođe dok sesija počinje
 			Assert.False(outcome.Decline(new AgentCommandResult(AgentResultCodes.NotReady, "kasno")));
 			outcome.CompleteStart(new AgentCommandResult(AgentResultCodes.Completed, "počela"));

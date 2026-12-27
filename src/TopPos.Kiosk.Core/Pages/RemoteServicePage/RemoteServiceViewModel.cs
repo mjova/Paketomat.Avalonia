@@ -52,7 +52,7 @@ namespace TopPos.Kiosk.ViewModels
 							};
 			_keypad = _serviceKeypad;
 			// Servisna sesija na ključ bez rasporeda: broj vrata na tastaturi (ugovor ServiceUnlock.md, mogućnost (c)).
-			this.DoorKeypad = new NumericKeypadViewModel(langManager, "RemoteServicePage.DoorEntry.Placeholder");
+			this.DoorKeypad = new NumericKeypadViewModel(langManager, "RemoteServicePage.DoorEntry.Placeholder") { AllowLeadingZero = false };
 			this.OpenAllCommand = AsyncCommand.Create(() => OpenAsync(null, all: true));
 			this.EndCommand = AsyncCommand.Create(EndAsync);
 		}
@@ -254,7 +254,8 @@ namespace TopPos.Kiosk.ViewModels
 			this.IsCourierAssist = session.IsCourierAssist;
 			this.IsLocalService = session.IsLocalService;
 			this.IsDoorEntry = session.IsLocalService && session.Layout.Count == 0;
-			// Jedna cifra više od najvećeg broja vrata: predugačak unos se odbija ceo, ne skraćuje (100 ne sme da postane 10).
+			// Jedna cifra više od najvećeg broja vrata i bez vodeće nule (AllowLeadingZero): predugačak unos ostaje van opsega i
+			// odbija se ceo, ne skraćuje se u drugi broj (100 ne sme da postane 10, ni 0012 vrata 1; Codex, 27.12.2026).
 			this.DoorKeypad.MaximumCodeLength = $"{session.LockerBoxCount}".Length + 1;
 			this.Keypad = session.IsCourierAssist ? _courierKeypad : _serviceKeypad;
 			BuildLayout(session);

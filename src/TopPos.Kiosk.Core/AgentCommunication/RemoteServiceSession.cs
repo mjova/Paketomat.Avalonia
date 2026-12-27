@@ -57,6 +57,12 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary>Samo za <see cref="RemoteServiceKinds.LocalService"/>: pokušaj servisnog ključa koji je pokrenuo sesiju.</summary>
 		public string? UnlockAttemptId { get; init; }
+
+		/// <summary>
+		/// Samo za <see cref="RemoteServiceKinds.LocalService"/>: poziva se u guard-u ulaska u workflow; false = rok za početak je
+		/// istekao (Agent je dobio neuspeh), pa sesija ne počinje. Bez njega sesija uvek sme da počne.
+		/// </summary>
+		public Func<bool>? TryCommitStart { get; init; }
 	}
 
 	/// <summary>Ishod unosa koda prisustva.</summary>
@@ -236,6 +242,19 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary>Sesija otključana servisnim ključem (<see cref="RemoteServiceKinds.LocalService"/>).</summary>
 		public bool IsLocalService => _options.Kind == RemoteServiceKinds.LocalService;
+
+		/// <summary>Guard ulaska u workflow: <see cref="RemoteServiceSessionOptions.TryCommitStart"/> (bez njega true).</summary>
+		public bool TryCommitStart()
+		{
+			if (_options.TryCommitStart is not { } commit || commit()) {
+				return true;
+			}
+			IsStartDeclined = true;
+			return false;
+		}
+
+		/// <summary>Ulazak u workflow je odbijen jer je rok za početak istekao (<see cref="TryCommitStart"/>).</summary>
+		public bool IsStartDeclined { get; private set; }
 
 		private volatile bool _workflowEntered;
 		/// <summary>

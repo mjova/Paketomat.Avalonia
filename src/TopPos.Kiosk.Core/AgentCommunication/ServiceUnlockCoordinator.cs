@@ -49,7 +49,13 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		public bool IsOk => Result == ServiceUnlockResults.Ok;
 
-		/// <summary>Pre početka sesije: false kad je Ok već odbijen ili je Agentu istekao rok (sesija se tada ne pokreće).</summary>
+		/// <summary>Ok je odbijen ili je Agentu istekao rok: sesija se ne pokreće (provera bez dejstva, pre posla oko početka).</summary>
+		public bool IsStartDeclined => Volatile.Read(ref _startState) == 2;
+
+		/// <summary>
+		/// Tačka bez povratka, u trenutku ulaska sesije u workflow (guard prelaza): false kad je Ok već odbijen ili je Agentu
+		/// istekao rok (sesija se tada ne pokreće). Posle true <see cref="Decline"/> više nema dejstva.
+		/// </summary>
 		public bool TryBeginStart() => _start != null && Interlocked.CompareExchange(ref _startState, 1, 0) == 0;
 
 		/// <summary>Ishod početka sesije posle <see cref="TryBeginStart"/>; drugi poziv nema dejstva.</summary>
@@ -93,7 +99,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <param name="startTimeout">Rok za početak sesije posle Ok (testovi); podrazumevano 30 s.</param>
 		public ServiceUnlockCoordinator(ILogger? logger, TimeProvider? timeProvider = null, TimeSpan? resultTimeout = null, TimeSpan? startTimeout = null)
 		{
-			_startTimeout = startTimeout ?? TimeSpan.FromSeconds(30);
+			// Agent šalje Ok sa TTL 30 s (AgentProtocol.MaxRequestTtlSeconds) i čeka 40 s: konačan odgovor mora stići pre TTL-a.
+			_startTimeout = startTimeout ?? TimeSpan.FromSeconds(25);
 			_logger = logger;
 			_timeProvider = timeProvider ?? TimeProvider.System;
 			_resultTimeout = resultTimeout ?? TimeSpan.FromSeconds(ServiceUnlockLimits.ResultTimeoutSeconds);

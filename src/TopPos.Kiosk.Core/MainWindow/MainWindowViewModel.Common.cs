@@ -1011,13 +1011,13 @@ namespace TopPos.Kiosk.ViewModels
 		public UnrecordedPaymentOutbox? UnrecordedPayments => _paymentConfirmationSender.UnrecordedPayments;
 
 		private ServiceUnlockCoordinator? _serviceUnlock;
-		private Func<string, IReadOnlyList<LayoutBox>?, AgentCommandResult>? _beginLocalService;
+		private Func<string, IReadOnlyList<LayoutBox>?, Func<bool>, AgentCommandResult>? _beginLocalService;
 
 		/// <summary>
 		/// Servisni ključ (ugovor ServiceUnlock.md): dugme „Održavanje“ u statusu uređaja i početak sesije
 		/// <see cref="RemoteServiceKinds.LocalService"/> posle <see cref="ServiceUnlockResults.Ok"/>. Bez poziva dugmeta nema.
 		/// </summary>
-		public void ConfigureServiceUnlock(ServiceUnlockCoordinator coordinator, Func<string, IReadOnlyList<LayoutBox>?, AgentCommandResult> beginLocalService)
+		public void ConfigureServiceUnlock(ServiceUnlockCoordinator coordinator, Func<string, IReadOnlyList<LayoutBox>?, Func<bool>, AgentCommandResult> beginLocalService)
 		{
 			_serviceUnlock = coordinator;
 			_beginLocalService = beginLocalService;
@@ -1026,15 +1026,16 @@ namespace TopPos.Kiosk.ViewModels
 		// Posle Ok i oslobađanja servisne rezervacije: početak sesije; ishod je odgovor Agentu na ServiceUnlockResult.
 		private async Task StartLocalServiceAsync(ServiceUnlockOutcome outcome)
 		{
-			// Agentu je u međuvremenu istekao rok (npr. provera uređaja nije puštala kiosk): sesija ne sme da počne.
-			if (!outcome.TryBeginStart()) {
+			// Agentu je u međuvremenu istekao rok (npr. provera uređaja nije puštala kiosk): sesija ne sme da počne. Konačna provera
+			// (TryBeginStart) je u guard-u ulaska u workflow, posle upisa dnevnika (Codex, 27.12.2026).
+			if (outcome.IsStartDeclined) {
 				_logger?.LogWarning($"Servisni ključ: pokušaj {outcome.AttemptId} je Agentu već završen neuspehom; servisna sesija se ne pokreće.");
 				_ = DisplayMessage(this["StartPage.LocalServiceNotStarted"], MessageType.Error);
 				return;
 			}
 			AgentCommandResult result;
 			try {
-				result = _beginLocalService?.Invoke(outcome.AttemptId!, outcome.Layout)
+				result = _beginLocalService?.Invoke(outcome.AttemptId!, outcome.Layout, outcome.TryBeginStart)
 						 ?? new(AgentResultCodes.NotReady, "Kiosk ne podržava servisnu sesiju na ključ.");
 				if (result.Pending is { } pending) {
 					result = await pending.ConfigureAwait(false);

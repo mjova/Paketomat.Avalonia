@@ -188,10 +188,14 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <see cref="AgentCommands.ServiceUnlockResult"/>. Poziva se van lock-a dispatcher-a: sudija između istovremenih
 		/// početaka je rezervacija kiosk-a.
 		/// </summary>
-		public AgentCommandResult BeginLocalService(string unlockAttemptId, IReadOnlyList<LayoutBox>? layout, int idleTimeoutSeconds)
+		public AgentCommandResult BeginLocalService(string unlockAttemptId, IReadOnlyList<LayoutBox>? layout, int idleTimeoutSeconds,
+													Func<bool>? tryCommitStart = null)
 		{
 			if (KioskReadiness.Rejection(_status.Current) is { } rejection) {
 				return rejection;
+			}
+			if (_journal.TryGet(unlockAttemptId, out _)) {
+				return new(AgentResultCodes.DuplicateConflict, $"Pokušaj {unlockAttemptId} je već pokrenuo servisnu sesiju.");
 			}
 			List<LayoutBox> kept = [];
 			List<int> ignoredDoors = [];
@@ -201,8 +205,10 @@ namespace TopPos.Kiosk.AgentCommunication
 				ignoredDoors = [];
 			}
 			var idle = Math.Clamp(idleTimeoutSeconds, RemoteServiceLimits.MinIdleTimeoutSeconds, RemoteServiceLimits.MaxIdleTimeoutSeconds);
-			return BeginSession(RemoteServiceKinds.LocalService, Guid.NewGuid().ToString(), "", idle, kept, ignoredDoors,
-								fingerprint: $"ključ, pokušaj {unlockAttemptId}", unlockAttemptId);
+			// SessionId = AttemptId (dogovor sa ServiceAgent-om 27.12.2026): Agent koji izgubi odgovor na Ok i dalje zna requestId
+			// za GetCommandResult, i kad se sesija završi pre nove pretplate. Jedan pokušaj daje najviše jednu sesiju.
+			return BeginSession(RemoteServiceKinds.LocalService, unlockAttemptId, "", idle, kept, ignoredDoors,
+								fingerprint: $"ključ, pokušaj {unlockAttemptId}", unlockAttemptId, tryCommitStart);
 		}
 
 		/// <summary>Otisak sadržaja za log i dnevnik: kod samo kao heš (dnevnik ne čuva kod).</summary>
@@ -213,7 +219,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		// dobija kiosk, ostali Busy.
 		private AgentCommandResult BeginSession(string kind, string sessionId, string presenceCode, int idleTimeoutSeconds,
 												IReadOnlyList<LayoutBox> layout, IReadOnlyList<int> ignoredDoors, string fingerprint,
-												string? unlockAttemptId = null)
+												string? unlockAttemptId = null, Func<bool>? tryCommitStart = null)
 		{
 			var lease = _host.TryReserve($"Agent {RemoteServiceSession.StartCommandOf(kind)} ({sessionId})");
 			if (lease == null) {
@@ -238,6 +244,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				DoorScanInterval = _settings.DoorScanInterval,
 				ServiceDoorNumber = _settings.ServiceDoorNumber,
 				UnlockAttemptId = unlockAttemptId,
+				TryCommitStart = tryCommitStart,
 			};
 			var session = new RemoteServiceSession(options, _controller, _journal, _status, _logger, _timeProvider,
 													_host.PauseDoorWatcherAsync, _delay, onEnded: ended => OnEnded(ended, lease),
@@ -305,7 +312,9 @@ namespace TopPos.Kiosk.AgentCommunication
 				// Jedini završni zapis nosi Busy: ponovljen početak i GetCommandResult dobijaju isto odbijanje, ne „već je počela".
 				// Kraj nije upisan na disk → InternalError, kao kad dnevnik nije dostupan na početku; sesija ga upisuje u memoriju
 				// dnevnika pre objave kraja.
-				AgentCommandResult busy = new(AgentResultCodes.Busy, $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.");
+				AgentCommandResult busy = session.IsStartDeclined
+					? new(AgentResultCodes.InternalError, $"Rok za početak je istekao; {Lower(session.Kind)} nije počela.")
+					: new(AgentResultCodes.Busy, $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.");
 				AgentCommandResult failed = new(AgentResultCodes.InternalError, $"Dnevnik operacija nije dostupan; {Lower(session.Kind)} nije počela.");
 				bool saved = await session.AbortStartAsync((busy.ResultCode, busy.Message!), (failed.ResultCode, failed.Message!)).ConfigureAwait(false);
 				return saved ? busy : failed;
@@ -565,7 +574,9 @@ namespace TopPos.Kiosk.AgentCommunication
 				_pending = (session, entered);
 			}
 			try {
-				await _machine.FireGuardedAsync(() => _coordinator.IsReserved(lease), _machine.RemoteServiceStarted, session.SessionId,
+				// Rok za početak (servisni ključ) se proverava u guard-u, pod istim zaključavanjem kao prelaz: sesija ne ulazi u workflow
+				// posle trenutka kad je Agent dobio neuspeh, a posle ulaska neuspeh više ne može da mu se pošalje.
+				await _machine.FireGuardedAsync(() => _coordinator.IsReserved(lease) && session.TryCommitStart(), _machine.RemoteServiceStarted, session.SessionId,
 												onRejected: () => {
 													_coordinator.ReleaseIfReserved(lease);
 													entered.TrySetResult(false);

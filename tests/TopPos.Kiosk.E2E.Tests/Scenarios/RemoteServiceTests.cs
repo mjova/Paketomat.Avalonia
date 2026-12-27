@@ -443,6 +443,7 @@ namespace TopPos.E2E.Tests.Scenarios
 				var started = AgentJson.ReadResult<RemoteServiceResult>(response!)!;
 				Assert.Equal((RemoteServiceKinds.LocalService, RemoteServicePhases.Active), (started.Kind, started.Phase));
 				Assert.False(string.IsNullOrEmpty(started.UnlockAttemptId));
+				Assert.Equal(started.UnlockAttemptId, started.SessionId);	// SessionId = AttemptId (ugovor, 27.12.2026)
 				var session = started.SessionId;
 				await kiosk.WaitForStateAsync(WorkflowState.RemoteService, mark);
 				await kiosk.Ui.WaitForPageAsync("RemoteServicePage");

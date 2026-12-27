@@ -325,8 +325,8 @@ namespace TopPos.Kiosk.UI
 			StartAgentPipeServer(agentCommunication, agentChannelErrors, statusSource, agentCommands, appContext.VersionLabel ?? appContext.ApplicationVersion,
 								 microsoftLogger, serviceUnlock, appConfiguration.General.Brand);
 			if (_agentPipeServer != null) {
-				_viewModel.ConfigureServiceUnlock(serviceUnlock, (attemptId, layout)
-					=> remoteService.BeginLocalService(attemptId, layout, agentCommunication.LocalServiceIdleTimeoutSeconds));
+				_viewModel.ConfigureServiceUnlock(serviceUnlock, (attemptId, layout, tryCommitStart)
+					=> remoteService.BeginLocalService(attemptId, layout, agentCommunication.LocalServiceIdleTimeoutSeconds, tryCommitStart));
 			}
 
 			statusSource.SetLifecycle(Agent.Contracts.KioskLifecycles.Ready);
