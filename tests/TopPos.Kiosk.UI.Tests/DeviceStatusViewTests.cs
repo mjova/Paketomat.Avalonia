@@ -92,6 +92,37 @@ namespace TopPos.Kiosk.UI.Tests
 			Assert.True(maintenance.IsEffectivelyVisible);
 		}
 
+		/// <summary>
+		/// Dodir bilo gde u sloju (i na zatamnjenoj pozadini) produžava rok neaktivnosti; bez dodira sloj se sam zatvara.
+		/// </summary>
+		[AvaloniaFact]
+		public void Touch_anywhere_in_overlay_restarts_idle_timeout()
+		{
+			var languages = new LanguageManager(null);
+			languages.LoadLanguageResources(Path.Combine(AppContext.BaseDirectory, "Languages"), ".lang", "sr");
+			var vm = new DeviceStatusViewModel(null, null, null, languages, null) { CheckDelay = TimeSpan.Zero, IdleTimeout = TimeSpan.FromMilliseconds(400) };
+			Assert.True(vm.Initialize().IsCompleted);
+			var window = new Window { Width = 1280, Height = 800, Content = new ContentControl { Content = vm } };
+			window.Show();
+			Dispatcher.UIThread.RunJobs();
+			var corner = new Point(5, 5);           // zatamnjena pozadina, van okvira sa uređajima
+
+			for (var i = 0; i < 8; i++) {           // ukupno 800 ms, duže od roka
+				Thread.Sleep(100);
+				window.MouseDown(corner, MouseButton.Left);
+				window.MouseUp(corner, MouseButton.Left);
+				Dispatcher.UIThread.RunJobs();
+				Assert.False(vm.Closed.IsCompleted, $"zatvoren posle {i + 1}. dodira");
+			}
+
+			var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+			while (!vm.Closed.IsCompleted && DateTime.UtcNow < deadline) {
+				Thread.Sleep(20);
+				Dispatcher.UIThread.RunJobs();
+			}
+			Assert.True(vm.Closed.IsCompleted);
+		}
+
 		// Svetla pozadina i crn tekst (kao podrazumevano WPF dugme u v2).
 		private static void AssertReadable(ContentPresenter presenter, string state)
 		{

@@ -536,6 +536,32 @@ namespace TopPos.Kiosk.Tests
 		}
 
 		[Fact]
+		public async Task Idle_timeout_waits_for_key_check_and_restarts_after_outcome()
+		{
+			using var unlock = new ServiceUnlockCoordinator(logger: null);
+			var agent = new Agent();
+			unlock.HandleState(1, Available(), agent.Send);
+			var vm = new DeviceStatusViewModel(null, null, null, new LanguageManager(null), null, unlock) {
+				CheckDelay = TimeSpan.Zero, IdleTimeout = TimeSpan.FromMilliseconds(300)
+			};
+			await vm.Initialize().WaitAsync(__wait);
+			vm.MaintenanceCommand.Execute(null);
+			Type(vm.UnlockKeypad, __key);
+			var attempt = await agent.NextAsync();
+
+			await Task.Delay(800);					// rok je istekao dok Agent proverava ključ
+			Assert.False(vm.Closed.IsCompleted);
+			Assert.True(unlock.IsAttemptOpen);
+
+			unlock.HandleResult(1, Result(attempt.AttemptId, ServiceUnlockResults.Wrong));
+			await WaitUntilAsync(() => vm.UnlockMessage == vm["DeviceStatus.Unlock.Wrong"]);
+			Assert.False(vm.Closed.IsCompleted);	// rok kreće od ishoda
+
+			await vm.Closed.WaitAsync(__wait);
+			Assert.Null(vm.UnlockOutcome);
+		}
+
+		[Fact]
 		public async Task Cooldown_result_closes_entry()
 		{
 			using var unlock = new ServiceUnlockCoordinator(logger: null);

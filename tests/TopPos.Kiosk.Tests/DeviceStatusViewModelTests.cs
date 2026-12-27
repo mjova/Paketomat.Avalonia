@@ -70,6 +70,55 @@ namespace TopPos.Kiosk.Tests
 			Assert.Equal(vm["DeviceStatus.Disconnected"], vm.PosTerminalStatus);
 		}
 
+		[Fact]
+		public void Idle_timeout_is_60_seconds()
+			=> Assert.Equal(TimeSpan.FromSeconds(60), Create(pos: null).IdleTimeout);
+
+		[Fact]
+		public async Task Closes_by_itself_after_idle_timeout()
+		{
+			// serviser ode bez „Zatvori“: kiosk ne sme da ostane zauzet (korisnik 27.12.2026)
+			var vm = new DeviceStatusViewModel(null, null, null, new LanguageManager(null), null) {
+				CheckDelay = TimeSpan.Zero, IdleTimeout = TimeSpan.FromMilliseconds(400)
+			};
+
+			await vm.Initialize().WaitAsync(__wait);
+			await Task.Delay(100);
+			Assert.False(vm.Closed.IsCompleted);
+
+			await vm.Closed.WaitAsync(__wait);
+			Assert.Null(vm.UnlockOutcome);
+		}
+
+		[Fact]
+		public async Task Touch_restarts_idle_timeout()
+		{
+			var vm = new DeviceStatusViewModel(null, null, null, new LanguageManager(null), null) {
+				CheckDelay = TimeSpan.Zero, IdleTimeout = TimeSpan.FromMilliseconds(400)
+			};
+			await vm.Initialize().WaitAsync(__wait);
+
+			for (var i = 0; i < 8; i++) {				// ukupno 800 ms, duže od roka
+				await Task.Delay(100);
+				vm.Touch();
+				Assert.False(vm.Closed.IsCompleted);
+			}
+
+			await vm.Closed.WaitAsync(__wait);
+		}
+
+		[Fact]
+		public async Task Infinite_idle_timeout_keeps_it_open()
+		{
+			var vm = new DeviceStatusViewModel(null, null, null, new LanguageManager(null), null) {
+				CheckDelay = TimeSpan.Zero, IdleTimeout = Timeout.InfiniteTimeSpan
+			};
+			await vm.Initialize().WaitAsync(__wait);
+			await Task.Delay(200);
+			Assert.False(vm.Closed.IsCompleted);
+			vm.Close();
+		}
+
 		private static async Task WaitUntilAsync(Func<bool> condition)
 		{
 			var deadline = DateTime.UtcNow + __wait;

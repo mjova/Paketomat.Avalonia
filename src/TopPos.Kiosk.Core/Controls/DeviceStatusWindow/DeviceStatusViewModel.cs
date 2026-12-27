@@ -16,6 +16,9 @@ namespace TopPos.Kiosk.ViewModels
 	///
 	/// v4: dugme „Održavanje“ i unos servisnog ključa (ugovor ServiceUnlock.md, 25.12.2026). Ključ proverava Agent; posle
 	/// <see cref="ServiceUnlockResults.Ok"/> sloj se zatvara sa <see cref="UnlockOutcome"/>, a vlasnik pokreće servisnu sesiju.
+	///
+	/// v4 (27.12.2026): sloj se sam zatvara posle <see cref="IdleTimeout"/> bez dodira (v2: prozor ostaje otvoren dok ga neko
+	/// ne zatvori, a kiosk je za to vreme zauzet).
 	/// </summary>
 	public class DeviceStatusViewModel : ViewModelBase
 	{
@@ -36,6 +39,7 @@ namespace TopPos.Kiosk.ViewModels
 		private bool _canStartMaintenance;
 		private string? _maintenanceInfo;
 		private string? _unlockMessage;
+		private long _lastActivityTicks = Environment.TickCount64;
 
 		private string? _currentTime;
 		private string? _appVersion;
@@ -184,6 +188,7 @@ namespace TopPos.Kiosk.ViewModels
 				return await SubmitUnlockCoreAsync(code, cts).ConfigureAwait(false);
 			}
 			finally {
+				Touch();	// rok neaktivnosti kreće od ishoda, ne od poslednjeg dodira pre provere (pre skidanja oznake)
 				_submitInFlight = false;
 			}
 		}
@@ -235,6 +240,16 @@ namespace TopPos.Kiosk.ViewModels
 
 		/// <summary>Ukupan rok jedne provere (v4, kao startna provera u <c>KioskHost</c>); istek znači „Nije povezan“.</summary>
 		public TimeSpan CheckTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+		/// <summary>
+		/// Zatvaranje posle neaktivnosti (korisnik 27.12.2026: 60 s, dovoljno za proveru uređaja); rok počinje od otvaranja i
+		/// produžava ga svaki dodir (<see cref="Touch"/>). Dok Agent proverava ključ sloj se ne zatvara. Testovi ga skraćuju;
+		/// <see cref="Timeout.InfiniteTimeSpan"/> ga isključuje.
+		/// </summary>
+		public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+		/// <summary>Dodir u sloju (prikaz, tunnel PointerPressed): rok neaktivnosti počinje iznova.</summary>
+		public void Touch() => Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
 
 		public string? CurrentTime
 		{
@@ -304,8 +319,35 @@ namespace TopPos.Kiosk.ViewModels
 		{
 			CurrentTime = DateTime.Now.ToString("yy-MM-dd HH:mm:ss");
 			AppVersion = FormatAppVersion(_versionLabel);
+			Touch();
+			// Nije deo vraćenog posla: koordinator čeka samo provere, a ovo se završava zatvaranjem sloja.
+			_ = CloseWhenIdleAsync(_ctsChecks.Token);
 
 			return CheckDeviceStatusesAsync();
+		}
+
+		private async Task CloseWhenIdleAsync(CancellationToken closeToken)
+		{
+			if (IdleTimeout == Timeout.InfiniteTimeSpan) {
+				return;
+			}
+			try {
+				while (true) {
+					var remaining = IdleTimeout - TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks));
+					if (remaining <= TimeSpan.Zero) {
+						if (!_submitInFlight) {
+							break;
+						}
+						remaining = TimeSpan.FromSeconds(1);	// ishod ključa stiže najkasnije za 5 s, pa Touch
+					}
+					await Task.Delay(remaining, closeToken).ConfigureAwait(false);
+				}
+			}
+			catch (OperationCanceledException) {
+				return;		// sloj je već zatvoren
+			}
+			_logger?.LogInformation($"{nameof(DeviceStatusViewModel)}: zatvoren posle {IdleTimeout.TotalSeconds} s bez dodira.");
+			UiThread.Raise(Close);
 		}
 
 		/// <summary>v2 ReadAppVersion: sadržaj <c>paketomat.ver</c> skraćen na 15 znakova, „N/A“ kad fajla nema.</summary>

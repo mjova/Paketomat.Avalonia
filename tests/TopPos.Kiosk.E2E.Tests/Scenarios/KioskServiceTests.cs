@@ -84,6 +84,27 @@ namespace TopPos.E2E.Tests.Scenarios
 			});
 
 		/// <summary>
+		/// T03b (v4, 27.12.2026): prozor statusa uređaja bez dodira se sam zatvara posle 60 s, a kiosk se vraća na Start i
+		/// ponovo prima unos.
+		/// </summary>
+		[RealMouseFact]	// v4
+		public Task HomeLongPress_DeviceStatusClosesAfterIdleTimeout()
+			=> KioskSession.RunAsync(nameof(HomeLongPress_DeviceStatusClosesAfterIdleTimeout), output, async kiosk => {
+				var mark = kiosk.Log.Mark();
+				await kiosk.Ui.PressWithMouseAsync("Header.Home", hold: TimeSpan.FromSeconds(3.5));
+				await kiosk.WaitForLogLineAsync("MainWindowViewModel: executing DisplayDeviceStatusCommand", mark);
+				await kiosk.Ui.WaitForAsync("DeviceStatus.Close");
+				var opened = DateTime.UtcNow;
+
+				await kiosk.Ui.WaitForHiddenAsync("DeviceStatus.Close", TimeSpan.FromSeconds(80));
+				var elapsed = DateTime.UtcNow - opened;
+				Assert.True(elapsed >= TimeSpan.FromSeconds(55), $"zatvoren posle {elapsed.TotalSeconds:F0} s");
+				await kiosk.WaitForLogLineAsync("DeviceStatusViewModel: zatvoren posle 60 s bez dodira.", mark);
+				await kiosk.Ui.WaitForAsync("StartPage.RecipientPickUpPackage");	// glavni prozor ponovo prima unos
+				Assert.All(kiosk.Log.TransitionsAfter(mark), t => Assert.Equal((WorkflowState.Start, "Reset"), (t.To, t.Trigger)));
+			});
+
+		/// <summary>
 		/// Z01: oba modula isključena (nijedna vrata nisu zatvorena) → kiosk „nije u funkciji": Start je onemogućen (Home i jezik rade, Z01b), a
 		/// skeniranje kurirskog QR-a se ignoriše. Moduli ponovo uključeni → kiosk u funkciji → Start, prozor omogućen.
 		/// DoorWatcher-ov prolaz je skraćen na 3 s da se promena vidi brzo.
