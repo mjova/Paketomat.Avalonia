@@ -1,6 +1,6 @@
 # Plan otpornosti dnevnika na kvar diska (22.12.2026)
 
-**Status: backlog.** Nastalo 22.12.2026 iz Codex pregleda pomoći kuriru (`782ed63..2a6ef89`). Korisnik se složio da se ovo
+**Status: urađeno 27.12.2026** (v4; v2 u paketu ispravki). Nastalo 22.12.2026 iz Codex pregleda pomoći kuriru (`782ed63..2a6ef89`). Korisnik se složio da se ovo
 ne radi uz pomoć kuriru, nego kao poseban zadatak. Svi slučajevi su ista tema: šta Agent vidi kad upis u dnevnik
 operacija (`AgentOperationJournal`) ne uspe ili zastane, pa proces padne ili se restartuje. Važi za servisnu sesiju i
 pomoć kuriru (i za v2, gde je kod isti).
@@ -38,9 +38,9 @@ pomoć kuriru (i za v2, gde je kod isti).
 
 ## Koraci (posle odluke korisnika)
 
-- [ ] Slučaj 1: oznaka prijema u zapisu sesije, oporavak nepotvrđenog početka → `OutcomeUnknown`, test sa očuvanim početnim zapisom
-- [ ] Slučaj 2: rok prijave od prijema workflow-a, test sa kontrolisanim vremenom
-- [ ] Slučaj 3: zapis otvaranja iz namere pri oporavku, test pada između upisa namere i zapisa otvaranja
-- [ ] Slučaj 4: objava tek posle uspešnog upisa i ponavljanje neuspelog, test sa upisom koji ne uspe pa uspe
-- [ ] Ugovor: proveriti da li Agent razlikuje `OutcomeUnknown` za `Begin*` (pitanje za ServiceAgent)
+- [x] Slučaj 1: oznaka prijema u zapisu sesije, oporavak nepotvrđenog početka → `OutcomeUnknown`, test sa očuvanim početnim zapisom
+- [x] Slučaj 2: rok prijave od prijema workflow-a, test sa kontrolisanim vremenom
+- [x] Slučaj 3: zapis otvaranja iz namere pri oporavku, test pada između upisa namere i zapisa otvaranja
+- [x] Slučaj 4: objava tek posle uspešnog upisa i ponavljanje neuspelog, test sa upisom koji ne uspe pa uspe
+- [x] Ugovor: proveriti da li Agent razlikuje `OutcomeUnknown` za `Begin*` (pitanje za ServiceAgent) — dogovoreno 27.12.2026, `RemoteService.md`
 - [ ] Za v2 isto, u paketu ispravki za v2

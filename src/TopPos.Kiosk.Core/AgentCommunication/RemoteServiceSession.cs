@@ -63,6 +63,15 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// istekao (Agent je dobio neuspeh), pa sesija ne počinje. Bez njega sesija uvek sme da počne.
 		/// </summary>
 		public Func<bool>? TryCommitStart { get; init; }
+
+		/// <summary>
+		/// Razmaci ponavljanja upisa sesije koji nije uspeo, dok sesija traje (poslednji se ponavlja). Agent do uspešnog upisa
+		/// vidi poslednje stanje koje je na disku.
+		/// </summary>
+		public IReadOnlyList<TimeSpan> SaveRetryDelays { get; init; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)];
+
+		/// <summary>Ponavljanja upisa kraja sesije; posle njih kraj ide dalje i bez upisa (kiosk ne sme da ostane u servisu).</summary>
+		public IReadOnlyList<TimeSpan> EndSaveRetryDelays { get; init; } = [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
 	}
 
 	/// <summary>Ishod unosa koda prisustva.</summary>
@@ -139,6 +148,16 @@ namespace TopPos.Kiosk.AgentCommunication
 		private (string ResultCode, string Message)? _endOutcomeIfNotSaved;
 		private bool _endSaved;
 		private DateTimeOffset? _authenticatedAt;
+		private DateTimeOffset? _acceptedAt;   // workflow je prihvatio sesiju: od tada teku rokovi
+		// Rezultat iz poslednjeg zapisa koji je stigao na disk: to Agent vidi dok sesija traje (posle pada ne sme da vidi drugo).
+		private RemoteServiceResult? _persisted;
+		private bool _saveFailed;    // poslednji upis nije uspeo: disk zaostaje za memorijom
+		private bool _retryingSave;
+		private bool _activated;         // MarkWorkflowEnteredAsync: rokovi teku
+		private bool _startConfirmed;    // na disku je zapis bez oznake nepotvrđenog početka
+		private bool _startAborted;      // početak nije uspeo (workflow ga nije prihvatio ili potvrda nije upisana)
+		private bool _endSettled;        // kraj je upisan (ili su ponavljanja iscrpljena) i objavljen
+		private readonly List<OpenDoorsRun> _unsavedRuns = [];   // otvaranja iz portala čiji završni zapis nije na disku
 		private DateTimeOffset? _endedAt;
 		private int _failedAuthAttempts;
 		private List<int>? _doorsNotClosed;
@@ -186,6 +205,7 @@ namespace TopPos.Kiosk.AgentCommunication
 			public IReadOnlyList<int> Doors { get; } = doors;
 			public List<DoorOpening> Openings { get; } = [];
 			public bool Finished { get; set; }
+			public bool FinalSaved { get; set; }    // završni zapis komande je na disku
 			public DateTimeOffset CreatedUtc { get; set; }
 			public string Fingerprint { get; set; } = "";
 		}
@@ -243,14 +263,21 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <summary>Sesija otključana servisnim ključem (<see cref="RemoteServiceKinds.LocalService"/>).</summary>
 		public bool IsLocalService => _options.Kind == RemoteServiceKinds.LocalService;
 
-		/// <summary>Guard ulaska u workflow: <see cref="RemoteServiceSessionOptions.TryCommitStart"/> (bez njega true).</summary>
+		/// <summary>
+		/// Guard ulaska u workflow (<see cref="RemoteServiceSessionOptions.TryCommitStart"/>, bez njega true): tačka bez povratka.
+		/// Od true sesija je u workflow-u (<see cref="IsWorkflowEntered"/>), i pre nego što vlasnik pozove
+		/// <see cref="MarkWorkflowEnteredAsync"/> (ekran je možda već prikazan).
+		/// </summary>
 		public bool TryCommitStart()
 		{
-			if (_options.TryCommitStart is not { } commit || commit()) {
-				return true;
+			if (_options.TryCommitStart is { } commit && !commit()) {
+				IsStartDeclined = true;
+				return false;
 			}
-			IsStartDeclined = true;
-			return false;
+			lock (_lock) {
+				_workflowEntered = true;
+			}
+			return true;
 		}
 
 		/// <summary>Ulazak u workflow je odbijen jer je rok za početak istekao (<see cref="TryCommitStart"/>).</summary>
@@ -258,13 +285,69 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		private volatile bool _workflowEntered;
 		/// <summary>
-		/// Workflow je prihvatio sesiju (<see cref="MarkWorkflowEntered"/>). Sesija na ključ je aktivna od početka, pa portal sme
-		/// da otvara vrata tek posle ovoga (kod ostalih vrsta to čuva prijava kodom).
+		/// Workflow je prihvatio sesiju (<see cref="TryCommitStart"/> ili <see cref="MarkWorkflowEnteredAsync"/>). Sesija na ključ
+		/// je aktivna od početka, pa portal sme da otvara vrata tek posle ovoga (kod ostalih vrsta to čuva prijava kodom).
 		/// </summary>
 		public bool IsWorkflowEntered => _workflowEntered;
 
-		/// <summary>Poziva vlasnik sesije kad je workflow ušao u servisno stanje.</summary>
-		public void MarkWorkflowEntered() => _workflowEntered = true;
+		/// <summary>
+		/// Prihvatanje sesije je upisano na disk: tek tada Agent dobija rezultat sesije (posle pada ne sme da ga dobije drugačiji).
+		/// </summary>
+		public bool IsStartConfirmed {
+			get { lock (_lock) { return _startConfirmed; } }
+		}
+
+		/// <summary>
+		/// Kraj je upisan (ili su ponavljanja upisa iscrpljena) i objavljen. Do tada Agent vidi poslednje upisano stanje sesije.
+		/// </summary>
+		public bool IsEndSettled {
+			get { lock (_lock) { return _endSettled; } }
+		}
+
+		/// <summary>
+		/// Poziva vlasnik sesije kad je workflow ušao u servisno stanje: od tada teku rokovi (prijava, neaktivnost), a zapis u
+		/// dnevniku gubi oznaku nepotvrđenog početka (<see cref="AgentOperationRecord.StartPending"/>). Upis se ponavlja kao upis
+		/// kraja (<see cref="RemoteServiceSessionOptions.EndSaveRetryDelays"/>); false = prihvatanje nije na disku, pa vlasnik
+		/// završava sesiju kao neuspeo početak (<see cref="FailStartAsync"/>). Sesija koja se već završava (kraj sa ekrana) vraća true.
+		/// </summary>
+		public async Task<bool> MarkWorkflowEnteredAsync()
+		{
+			lock (_lock) {
+				_workflowEntered = true;
+				if (_activated) {
+					return true;
+				}
+				_activated = true;
+				if (_ended != null) {
+					return true;    // kraj upisuje zapis sam
+				}
+				var now = _timeProvider.GetUtcNow();
+				_acceptedAt = now;
+				if (_phase == RemoteServicePhases.Active) {
+					// Sesija na ključ: rok neaktivnosti ne troši vreme čekanja na workflow.
+					var deadline = now + _options.IdleTimeout;
+					if (deadline > _idleDeadline) {
+						_idleDeadline = deadline;
+					}
+				}
+				if (_options.DeadlineCheckInterval is { } interval && !_disposed) {
+					_deadlineTimer = _timeProvider.CreateTimer(_ => _ = CheckDeadlinesSafeAsync(), null, interval, interval);
+				}
+			}
+			bool saved = await SaveSessionAsync().ConfigureAwait(false);
+			foreach (var delay in _options.EndSaveRetryDelays) {
+				if (saved) {
+					break;
+				}
+				await Task.Delay(delay, _timeProvider).ConfigureAwait(false);
+				saved = await SaveSessionAsync().ConfigureAwait(false);
+			}
+			if (saved) {
+				PublishPersisted();
+			}
+			Changed?.Invoke();
+			return saved;
+		}
 
 		/// <summary>Početna komanda za vrstu sesije: ime zapisa sesije u dnevniku.</summary>
 		public static string StartCommandOf(string kind) => kind switch {
@@ -319,7 +402,10 @@ namespace TopPos.Kiosk.AgentCommunication
 			get { lock (_lock) { return RemoteServiceLimits.MaxAuthAttempts - _failedAuthAttempts; } }
 		}
 
-		public DateTimeOffset AuthDeadline => _startedAt.AddSeconds(RemoteServiceLimits.AuthTimeoutSeconds);
+		/// <summary>Rok prijave kodom; teče od prihvatanja sesije u workflow-u (do tada od početka).</summary>
+		public DateTimeOffset AuthDeadline {
+			get { lock (_lock) { return (_acceptedAt ?? _startedAt).AddSeconds(RemoteServiceLimits.AuthTimeoutSeconds); } }
+		}
 
 		public DateTimeOffset IdleDeadline {
 			get { lock (_lock) { return _idleDeadline; } }
@@ -411,11 +497,8 @@ namespace TopPos.Kiosk.AgentCommunication
 									$"izbačena iz rasporeda [{string.Join(", ", _options.IgnoredDoors)}], " +
 									$"nedostupni moduli [{string.Join(", ", _options.UnavailableModulesAtStart)}], {baseline}" +
 									(saved ? "." : "; zapis sesije NIJE upisan u dnevnik."));
-			if (saved && _options.DeadlineCheckInterval is { } interval) {
-				lock (_lock) {
-					_deadlineTimer = _timeProvider.CreateTimer(_ => _ = CheckDeadlinesSafeAsync(), null, interval, interval);
-				}
-			}
+			// Tajmer rokova kreće tek kad workflow prihvati sesiju (MarkWorkflowEnteredAsync): istek ne sme da završi sesiju dok
+			// početak još može biti odbijen.
 			return saved;
 		}
 
@@ -592,7 +675,7 @@ namespace TopPos.Kiosk.AgentCommunication
 		public OpenDoorsResult? GetOpenDoorsResult(string requestId)
 		{
 			lock (_lock) {
-				return _runs.TryGetValue(requestId, out var run) ? BuildRunResult(run) : null;
+				return _runs.TryGetValue(requestId, out var run) ? BuildRunResult(run, agentView: true) : null;
 			}
 		}
 
@@ -603,7 +686,9 @@ namespace TopPos.Kiosk.AgentCommunication
 		public RemoteServiceResult GetResult(int? afterSequence = null, bool includeDoorStates = false)
 		{
 			lock (_lock) {
-				return Page(BuildFullResult(), afterSequence, includeDoorStates);
+				// Dok sesija traje Agent vidi poslednje stanje upisano na disk; kraj vidi iz memorije, kao i dnevnik.
+				var result = !_endSettled && _persisted != null ? _persisted : BuildFullResult();
+				return Page(result, afterSequence, includeDoorStates);
 			}
 		}
 
@@ -629,22 +714,32 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// </summary>
 		public async Task<bool> AbortStartAsync((string ResultCode, string Message) outcome, (string ResultCode, string Message) ifNotSaved)
 		{
-			await EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: outcome, outcomeIfNotSaved: ifNotSaved).ConfigureAwait(false);
+			// Rezervacija je već oslobođena: čitanje vrata bi ponovo zaustavilo DoorWatcher, a ništa ga posle ne bi pokrenulo.
+			await EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: outcome, outcomeIfNotSaved: ifNotSaved, abortStart: true, readDoorsAllowed: false)
+				.ConfigureAwait(false);
 			lock (_lock) {
 				return _endSaved;
 			}
 		}
+
+		/// <summary>
+		/// Workflow je prihvatio sesiju, ali prihvatanje nije upisano na disk: sesija se završava (rezervacija se oslobađa krajem),
+		/// a zapis i odgovor nose <paramref name="outcome"/>, kao početak koji nije uspeo.
+		/// </summary>
+		public Task FailStartAsync((string ResultCode, string Message) outcome)
+			=> EndAsync(RemoteServiceEndModes.PortalCancelled, outcome: outcome, outcomeIfNotSaved: outcome, abortStart: true);
 
 		/// <summary>Proverava rok prijave i rok neaktivnosti (ne teče dok otvaranje traje); po isteku završava sesiju.</summary>
 		public async Task CheckDeadlinesAsync()
 		{
 			string? mode = null;
 			lock (_lock) {
-				if (_ended != null) {
+				// Pre prihvatanja u workflow-u rokovi ne teku: početak još može biti odbijen, a ishod daje samo to odbijanje.
+				if (_ended != null || _acceptedAt == null) {
 					return;
 				}
 				var now = _timeProvider.GetUtcNow();
-				if (_phase == RemoteServicePhases.AwaitingTechnician && now >= AuthDeadline) {
+				if (_phase == RemoteServicePhases.AwaitingTechnician && now >= (_acceptedAt ?? _startedAt).AddSeconds(RemoteServiceLimits.AuthTimeoutSeconds)) {
 					mode = RemoteServiceEndModes.AuthTimeout;
 				}
 				else if (_phase == RemoteServicePhases.Active && _currentRun == null && now >= _idleDeadline) {
@@ -847,7 +942,8 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// </summary>
 		private async Task<(string ResultCode, RemoteServiceResult? Result)> EndAsync(string requestedMode, int? expectedOpeningVersion = null,
 																						(string ResultCode, string Message)? outcome = null,
-																						(string ResultCode, string Message)? outcomeIfNotSaved = null)
+																						(string ResultCode, string Message)? outcomeIfNotSaved = null,
+																						bool abortStart = false, bool readDoorsAllowed = true)
 		{
 			TaskCompletionSource<RemoteServiceResult> ended;
 			string mode = requestedMode;
@@ -868,8 +964,10 @@ namespace TopPos.Kiosk.AgentCommunication
 					mode = requestedMode == RemoteServiceEndModes.PortalConfirmed && _phase == RemoteServicePhases.AwaitingTechnician
 						? RemoteServiceEndModes.PortalCancelled
 						: requestedMode;
-					// Pre prijave ništa nije otvarano, pa se stanje vrata ne čita.
-					readDoors = _phase == RemoteServicePhases.Active;
+					// Pre prijave ništa nije otvarano, pa se stanje vrata ne čita; ni kad workflow nije prihvatio sesiju (odbijen
+					// početak): čitanje bi ponovo zaustavilo DoorWatcher posle oslobađanja rezervacije.
+					readDoors = _phase == RemoteServicePhases.Active && _workflowEntered && readDoorsAllowed;
+					_startAborted |= abortStart;
 					_endMode = mode;
 					_endOutcome = outcome;
 					_endOutcomeIfNotSaved = outcomeIfNotSaved;
@@ -932,6 +1030,13 @@ namespace TopPos.Kiosk.AgentCommunication
 				result = Page(BuildFullResult(), afterSequence: null);
 			}
 			bool saved = await SaveSessionAsync().ConfigureAwait(false);
+			foreach (var delay in _options.EndSaveRetryDelays) {
+				if (saved) {
+					break;
+				}
+				await Task.Delay(delay, _timeProvider).ConfigureAwait(false);
+				saved = await SaveSessionAsync().ConfigureAwait(false);
+			}
 			bool replace;
 			lock (_lock) {
 				_endSaved = saved;
@@ -946,6 +1051,10 @@ namespace TopPos.Kiosk.AgentCommunication
 			}
 			if (!saved) {
 				_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj sesije nije upisan u dnevnik; posle restarta bi bio zaključen kao {RemoteServiceEndModes.ProcessRestart}.");
+			}
+			await SaveUnsavedRunsAsync().ConfigureAwait(false);
+			lock (_lock) {
+				_endSettled = true;
 			}
 			_status?.SetOperationSequence(SessionId, result.LastSequence);
 			_status?.ClearOperation(SessionId);
@@ -1042,8 +1151,19 @@ namespace TopPos.Kiosk.AgentCommunication
 						_idleDeadline = deadline;
 					}
 				}
-				if (run.RequestId != null && !await SaveRunAsync(run).ConfigureAwait(false)) {
-					_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj otvaranja {run.RequestId} nije upisan u dnevnik.");
+				if (run.RequestId != null) {
+					if (await SaveRunAsync(run).ConfigureAwait(false)) {
+						lock (_lock) {
+							run.FinalSaved = true;
+						}
+					}
+					else {
+						_logger?.LogError($"{nameof(RemoteServiceSession)} {SessionId}: kraj otvaranja {run.RequestId} nije upisan u dnevnik; upis se ponavlja.");
+						lock (_lock) {
+							_unsavedRuns.Add(run);
+						}
+						StartSaveRetry();
+					}
 				}
 				lock (_lock) {
 					WakeScanner();
@@ -1183,15 +1303,89 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		private void MarkCommandFinished() => Interlocked.Exchange(ref _lastCommandFinished, Math.Max(1, _timeProvider.GetTimestamp()));
 
-		private async Task SaveAndPublishAsync()
+		// Redni broj se objavljuje tek posle upisa na disk; neuspeo upis se ponavlja u pozadini. Ekran (Changed) vidi memoriju.
+		private async Task<bool> SaveAndPublishAsync()
 		{
-			await SaveSessionAsync().ConfigureAwait(false);
+			bool saved = await SaveSessionAsync().ConfigureAwait(false);
+			if (saved) {
+				PublishPersisted();
+			}
+			else {
+				StartSaveRetry();
+			}
+			Changed?.Invoke();
+			return saved;
+		}
+
+		private void PublishPersisted()
+		{
 			int sequence;
 			lock (_lock) {
-				sequence = _lastVisibleSequence;
+				if (_persisted == null || _ended != null) {
+					return;    // kraj objavljuje svoj redni broj
+				}
+				sequence = _persisted.LastSequence;
 			}
 			_status?.SetOperationSequence(SessionId, sequence);
-			Changed?.Invoke();
+		}
+
+		// Završni zapisi otvaranja iz portala koji nisu upisani: jedan pokušaj po zapisu.
+		private async Task SaveUnsavedRunsAsync()
+		{
+			List<OpenDoorsRun> runs;
+			lock (_lock) {
+				runs = [.. _unsavedRuns];
+			}
+			foreach (var run in runs) {
+				if (await SaveRunAsync(run).ConfigureAwait(false)) {
+					lock (_lock) {
+						run.FinalSaved = true;
+						_unsavedRuns.Remove(run);
+					}
+				}
+			}
+		}
+
+		private void StartSaveRetry()
+		{
+			lock (_lock) {
+				if (_retryingSave || _ended != null || _disposed || _options.SaveRetryDelays.Count == 0) {
+					return;
+				}
+				_retryingSave = true;
+			}
+			_ = Task.Run(RetrySaveAsync);
+		}
+
+		// Ponavlja upis dok ne uspe (ili dok se sesija ne završi: kraj ima svoja ponavljanja).
+		private async Task RetrySaveAsync()
+		{
+			try {
+				for (int attempt = 0; ; attempt++) {
+					var delays = _options.SaveRetryDelays;
+					await Task.Delay(delays[Math.Min(attempt, delays.Count - 1)], _timeProvider).ConfigureAwait(false);
+					bool session;
+					lock (_lock) {
+						if ((!_saveFailed && _unsavedRuns.Count == 0) || _ended != null || _disposed) {
+							_retryingSave = false;
+							return;
+						}
+						session = _saveFailed;
+					}
+					if (session && await SaveSessionAsync().ConfigureAwait(false)) {
+						_logger?.LogInformation($"{nameof(RemoteServiceSession)} {SessionId}: zapis sesije je upisan posle {attempt + 1}. ponavljanja.");
+						PublishPersisted();
+					}
+					await SaveUnsavedRunsAsync().ConfigureAwait(false);
+					Changed?.Invoke();
+				}
+			}
+			catch (Exception ex) {
+				lock (_lock) {
+					_retryingSave = false;
+				}
+				_logger?.LogError(ex, $"{nameof(RemoteServiceSession)} {SessionId}: ponavljanje upisa sesije je prekinuto greškom");
+			}
 		}
 
 		private async Task<bool> SaveSessionAsync()
@@ -1199,8 +1393,10 @@ namespace TopPos.Kiosk.AgentCommunication
 			await _saveGate.WaitAsync().ConfigureAwait(false);
 			try {
 				AgentOperationRecord record;
+				RemoteServiceResult agentView;
 				lock (_lock) {
 					var ended = _phase == RemoteServicePhases.Ended;
+					agentView = BuildFullResult();
 					record = new AgentOperationRecord {
 						RequestId = SessionId,
 						Command = StartCommandOf(Kind),
@@ -1209,9 +1405,18 @@ namespace TopPos.Kiosk.AgentCommunication
 						Message = !ended ? null : _endOutcome?.Message ?? $"{Describe(Kind)} je završena ({_endMode}).",
 						Result = AgentJson.ToResult(BuildFullResult(includePending: true)),
 						CreatedUtc = _startedAt,
+						StartPending = !_workflowEntered || _startAborted,
 					};
 				}
-				return await _journal.SaveAsync(record).ConfigureAwait(false);
+				bool saved = await _journal.SaveAsync(record).ConfigureAwait(false);
+				lock (_lock) {
+					_saveFailed = !saved;
+					if (saved) {
+						_persisted = agentView;
+						_startConfirmed |= !record.StartPending;
+					}
+				}
+				return saved;
 			}
 			finally {
 				_saveGate.Release();
@@ -1255,12 +1460,18 @@ namespace TopPos.Kiosk.AgentCommunication
 			LastSequence = _lastVisibleSequence,
 		};
 
-		// Pod _lock-om.
-		private OpenDoorsResult BuildRunResult(OpenDoorsRun run) => new() {
-			SessionId = SessionId,
-			Finished = run.Finished,
-			Openings = run.Openings.OrderBy(o => o.Sequence).Select(Copy).ToList(),
-		};
+		// Pod _lock-om. agentView: dok sesija traje, samo ishodi koji su upisani na disk (završeno tek kad su svi upisani).
+		private OpenDoorsResult BuildRunResult(OpenDoorsRun run, bool agentView = false)
+		{
+			var openings = run.Openings.OrderBy(o => o.Sequence).ToList();
+			// Završeno je tek kad je završni zapis komande na disku (njega čita i GetCommandResult posle restarta); do tada ishodi
+			// koliko ih je upisano u zapis sesije.
+			if (agentView && !_endSettled && !run.FinalSaved) {
+				int persisted = _persisted?.LastSequence ?? 0;
+				return new() { SessionId = SessionId, Finished = false, Openings = openings.Where(o => o.Sequence <= persisted).Select(Copy).ToList() };
+			}
+			return new() { SessionId = SessionId, Finished = run.Finished, Openings = openings.Select(Copy).ToList() };
+		}
 
 		private static DoorOpening Copy(DoorOpening o) => new() {
 			Sequence = o.Sequence, DoorNumber = o.DoorNumber, Source = o.Source, RequestId = o.RequestId, Outcome = o.Outcome, AtUtc = o.AtUtc,
@@ -1370,6 +1581,14 @@ namespace TopPos.Kiosk.AgentCommunication
 			result.DoorsNotClosed = possiblyOpen.Order().ToList();
 			result.LastSequence = last + 1;
 			result.HasMore = false;
+			if (record.StartPending) {
+				// Workflow nije potvrdio početak pre prekida: ništa nije otvarano, a ne zna se da li je sesija počela.
+				return record with {
+					ResultCode = AgentResultCodes.OutcomeUnknown,
+					Message = $"Program kioska je prekinut dok je {Describe(result.Kind).ToLowerInvariant()} počinjala; početak nije potvrđen.",
+					Result = AgentJson.ToResult(result),
+				};
+			}
 			return record with {
 				ResultCode = AgentResultCodes.Completed,
 				Message = "Program kioska je prekinut usred servisne sesije; sesija je zaključena pri sledećem startu.",

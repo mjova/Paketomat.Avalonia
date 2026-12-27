@@ -25,18 +25,31 @@ namespace TopPos.Kiosk.AgentCommunication
 		/// <summary>Unos je zatvoren pre ishoda.</summary>
 		public const string Closed = "Closed";
 
+		/// <summary>Poruka Agentu i u dnevniku kad sesija nije počela u roku (istek iz tajmera ili iz guard-a, ista).</summary>
+		public const string StartTimeoutMessage = "Rok za početak je istekao; servisna sesija nije počela.";
+
 		private readonly TaskCompletionSource<AgentCommandResult>? _start;
+		private readonly TimeProvider? _timeProvider;
+		private readonly long _okReceivedAt;
+		private readonly TimeSpan _startTimeout;
 		private int _startState;    // 0 čeka, 1 počinje, 2 odbijen ili istekao
 
 		internal ServiceUnlockOutcome(string result, string? attemptId = null, DateTimeOffset? cooldownUntilUtc = null,
-									  IReadOnlyList<LayoutBox>? layout = null, TaskCompletionSource<AgentCommandResult>? start = null)
+									  IReadOnlyList<LayoutBox>? layout = null, TaskCompletionSource<AgentCommandResult>? start = null,
+									  TimeProvider? timeProvider = null, TimeSpan? startTimeout = null)
 		{
 			Result = result;
 			AttemptId = attemptId;
 			CooldownUntilUtc = cooldownUntilUtc;
 			Layout = layout;
 			_start = start;
+			_timeProvider = timeProvider;
+			_okReceivedAt = timeProvider?.GetTimestamp() ?? 0;
+			_startTimeout = startTimeout ?? System.Threading.Timeout.InfiniteTimeSpan;
 		}
+
+		/// <summary>Neuspeh koji Agent dobija kad sesija nije počela u roku.</summary>
+		internal static AgentCommandResult StartTimedOut() => new(AgentResultCodes.InternalError, StartTimeoutMessage);
 
 		public string Result { get; }
 
@@ -54,9 +67,20 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		/// <summary>
 		/// Tačka bez povratka, u trenutku ulaska sesije u workflow (guard prelaza): false kad je Ok već odbijen ili je Agentu
-		/// istekao rok (sesija se tada ne pokreće). Posle true <see cref="Decline"/> više nema dejstva.
+		/// istekao rok (sesija se tada ne pokreće). Posle true <see cref="Decline"/> više nema dejstva. Rok se proverava i ovde:
+		/// guard koji stigne posle roka, a pre nego što tajmer odbije početak, sam ga odbija.
 		/// </summary>
-		public bool TryBeginStart() => _start != null && Interlocked.CompareExchange(ref _startState, 1, 0) == 0;
+		public bool TryBeginStart()
+		{
+			if (_start == null) {
+				return false;
+			}
+			if (_timeProvider != null && _startTimeout != System.Threading.Timeout.InfiniteTimeSpan && _timeProvider.GetElapsedTime(_okReceivedAt) >= _startTimeout) {
+				Decline(StartTimedOut());
+				return false;
+			}
+			return Interlocked.CompareExchange(ref _startState, 1, 0) == 0;
+		}
 
 		/// <summary>Ishod početka sesije posle <see cref="TryBeginStart"/>; drugi poziv nema dejstva.</summary>
 		public void CompleteStart(AgentCommandResult result) => _start?.TrySetResult(result);
@@ -190,7 +214,7 @@ namespace TopPos.Kiosk.AgentCommunication
 					start = new TaskCompletionSource<AgentCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
 				}
 				outcome = new ServiceUnlockOutcome(payload.Result, open.Id, payload.CooldownUntilUtc,
-												   payload.Result == ServiceUnlockResults.Ok ? payload.Layout : null, start);
+												   payload.Result == ServiceUnlockResults.Ok ? payload.Layout : null, start, _timeProvider, _startTimeout);
 			}
 			_logger?.LogInformation("Servisni ključ: pokušaj {AttemptId} → {Result} (pauza do {Cooldown}, raspored {Layout}).",
 									attempt.Id, payload.Result, payload.CooldownUntilUtc?.ToString("O") ?? "-",
@@ -212,7 +236,7 @@ namespace TopPos.Kiosk.AgentCommunication
 				return await outcome.StartTask.WaitAsync(_startTimeout, _timeProvider).ConfigureAwait(false);
 			}
 			catch (TimeoutException) {
-				if (outcome.Decline(new(AgentResultCodes.InternalError, "Servisna sesija nije počela u roku."))) {
+				if (outcome.Decline(ServiceUnlockOutcome.StartTimedOut())) {
 					_logger?.LogWarning("Servisni ključ: servisna sesija (pokušaj {AttemptId}) nije počela u roku od {Timeout}; neće ni početi.",
 										outcome.AttemptId, _startTimeout);
 				}

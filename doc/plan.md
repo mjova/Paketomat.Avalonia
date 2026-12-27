@@ -499,6 +499,10 @@ lažnim hostom, `ViewRenderTests` za nove stranice, Codex pregled (1–2 prolaza
   sesije nisu radili). Servisni crtež vrata očitana kao zatvorena prikazuje „zatvoreno“ (26.12.2026, `b93f2e5`).
   Ove tri ispravke i `IsKioskInputEnabled` uz servisnu sesiju urađene su u v2 odmah, van paketa (26.12.2026,
   v2 dev `c8dd99a`, `ee01f7e`).
+  Otpornost dnevnika operacija na kvar diska (27.12.2026): oznaka nepotvrđenog početka (`StartPending`, posle restarta
+  `OutcomeUnknown`), rokovi od prihvatanja u workflow-u, otvaranje bez svog zapisa iz zapisa sesije, Agent vidi samo
+  upisano na disk uz ponavljanje upisa, izuzetak upita → `NotReady`. Codex nalazi za `38a4e19` (rok od 25 s i u guard-u,
+  odbijen početak bez čitanja vrata, sesija bez rezultata dok je workflow ne prihvati) v2 prenosi pre 1.4.11 ako stigne.
 - Iz F0, i dalje otvoreno: testovi iz v2 koji zavise od WPF `Dispatcher`-a (`OpenDoorOnceTests`, `NcuStaleResponseTests`,
   `LockControllerShutdownTests`, `KioskStatusSourceTests`).
 

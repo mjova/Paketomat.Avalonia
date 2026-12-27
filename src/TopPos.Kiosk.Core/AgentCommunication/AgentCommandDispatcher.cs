@@ -153,7 +153,8 @@ namespace TopPos.Kiosk.AgentCommunication
 			catch (Exception ex) {
 				_logger?.LogError(ex, "Agent pipe [{ConnectionId}]: {Command} {RequestId} završen greškom.",
 								  peer.ConnectionId, request.Command, AgentLogText.Sanitize(request.RequestId));
-				result = Rejected(AgentResultCodes.InternalError, "Greška kioska pri čitanju.");
+				// Privremeno (Agent pita ponovo): InternalError za sesiju znači trajno odbijen početak (dogovor sa ServiceAgent-om 27.12.2026).
+				result = Rejected(AgentResultCodes.NotReady, "Greška kioska pri čitanju.");
 			}
 			// Agent pita posle svake promene statusa operacije: ishod ide u Debug, da ne zatrpa log.
 			_logger?.LogDebug("Agent pipe [{ConnectionId}]: {Command} {RequestId} → {ResultCode}: {Message}",

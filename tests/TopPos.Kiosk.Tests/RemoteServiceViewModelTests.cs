@@ -193,6 +193,7 @@ namespace TopPos.Kiosk.Tests
 			// Poziv na potvrdu ne ostaje na ekranu dok se čita stanje vrata (E2E Serial proverava i trenutak).
 			await WaitUntilAsync(() => session.Phase == RemoteServicePhases.Ended);
 			Assert.Null(vm.NoticeText);
+			await WaitUntilAsync(() => session.IsEndSettled);    // Agent vidi kraj tek kad je upisan
 			Assert.Equal(RemoteServiceEndModes.ScreenConfirmed, session.GetResult().EndMode);
 		}
 

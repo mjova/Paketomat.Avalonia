@@ -148,6 +148,8 @@ namespace TopPos.Kiosk.Tests
 						UnavailableModulesAtStart = unavailableModules ?? [],
 						DoorStatesBaseline = baseline,
 						DoorScanInterval = scanInterval,
+						SaveRetryDelays = [TimeSpan.FromMilliseconds(20)],
+						EndSaveRetryDelays = [TimeSpan.FromMilliseconds(20)],
 					},
 					controller, journal ?? OpenJournal(), _status, logger: null, _time,
 					pauseDoorWatcher,
@@ -168,6 +170,7 @@ namespace TopPos.Kiosk.Tests
 			var session = Create(controller, journal, lockerBoxCount, commandGap, kind: kind, baseline: baseline, scanInterval: scanInterval,
 								 unavailableModules: unavailableModules, delay: delay);
 			Assert.True(await session.StartAsync());
+			await session.MarkWorkflowEnteredAsync();
 			session.StartDoorScan();
 			Assert.Equal(PresenceCodeResult.Accepted, await session.SubmitPresenceCodeAsync(__code));
 			return session;
@@ -210,6 +213,7 @@ namespace TopPos.Kiosk.Tests
 			var session = Create(new FakeController(8), journal);
 
 			Assert.True(await session.StartAsync());
+			await session.MarkWorkflowEnteredAsync();
 
 			Assert.Equal(__sessionId, _status.Current.ActiveOperationId);
 			Assert.Equal(RemoteServiceKinds.RemoteService, _status.Current.Activity);
@@ -225,6 +229,7 @@ namespace TopPos.Kiosk.Tests
 		{
 			var session = Create(new FakeController(8));
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 
 			Assert.Equal(PresenceCodeResult.Accepted, await session.SubmitPresenceCodeAsync(" 123456 "));
 
@@ -243,6 +248,7 @@ namespace TopPos.Kiosk.Tests
 			var journal = OpenJournal();
 			var session = Create(controller, journal);
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 
 			Assert.Equal(PresenceCodeResult.Rejected, await session.SubmitPresenceCodeAsync("1"));
 			Assert.Equal(2, session.RemainingAuthAttempts);
@@ -271,6 +277,7 @@ namespace TopPos.Kiosk.Tests
 			var controller = new FakeController(8);
 			var session = Create(controller);
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 			await session.SubmitPresenceCodeAsync("1");
 			await session.SubmitPresenceCodeAsync("2");
 
@@ -296,6 +303,7 @@ namespace TopPos.Kiosk.Tests
 		{
 			var session = Create(new FakeController(8));
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 
 			_time.Now += TimeSpan.FromSeconds(RemoteServiceLimits.AuthTimeoutSeconds - 1);
 			await session.CheckDeadlinesAsync();
@@ -312,6 +320,7 @@ namespace TopPos.Kiosk.Tests
 		{
 			var session = Create(new FakeController(8));
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 			_time.Now += TimeSpan.FromSeconds(RemoteServiceLimits.AuthTimeoutSeconds);
 
 			Assert.Equal(PresenceCodeResult.NotAwaiting, await session.SubmitPresenceCodeAsync(__code));
@@ -324,6 +333,7 @@ namespace TopPos.Kiosk.Tests
 			var controller = new FakeController(8);
 			var session = Create(controller);
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 
 			var start = await session.StartOpenDoorsAsync([1], all: false, DoorOpenSources.Portal, "r1");
 
@@ -337,6 +347,7 @@ namespace TopPos.Kiosk.Tests
 			var controller = new FakeController(8);
 			var session = Create(controller);
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 
 			var (code, result) = await session.EndFromPortalAsync();
 
@@ -518,6 +529,7 @@ namespace TopPos.Kiosk.Tests
 			});
 
 			Assert.True(await session.StartAsync());
+			await session.MarkWorkflowEnteredAsync();
 
 			Assert.NotEmpty(recordAtPublish);
 			Assert.All(recordAtPublish, Assert.True);
@@ -587,6 +599,7 @@ namespace TopPos.Kiosk.Tests
 			int pauses = 0;
 			var session = Create(controller, pauseDoorWatcher: () => { Interlocked.Increment(ref pauses); return Task.CompletedTask; });
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 			await session.SubmitPresenceCodeAsync(__code);
 
 			await OpenAndWait(session, [1, 2]);
@@ -807,6 +820,76 @@ namespace TopPos.Kiosk.Tests
 			await start.Completion!;
 		}
 
+		// --- dnevnik i kvar diska ---
+
+		[Fact]
+		public async Task Deadlines_run_only_after_workflow_accepts_the_session()
+		{
+			var session = Create(new FakeController(8));
+			Assert.True(await session.StartAsync());
+			_time.Now += TimeSpan.FromSeconds(RemoteServiceLimits.AuthTimeoutSeconds + 30);    // ulazak u workflow kasni
+
+			await session.CheckDeadlinesAsync();
+			Assert.Equal(RemoteServicePhases.AwaitingTechnician, session.Phase);
+
+			await session.MarkWorkflowEnteredAsync();
+			Assert.Equal(_time.Now.AddSeconds(RemoteServiceLimits.AuthTimeoutSeconds), session.AuthDeadline);
+			await session.CheckDeadlinesAsync();
+			Assert.Equal(RemoteServicePhases.AwaitingTechnician, session.Phase);
+
+			_time.Now += TimeSpan.FromSeconds(RemoteServiceLimits.AuthTimeoutSeconds);
+			await session.CheckDeadlinesAsync();
+			Assert.Equal(RemoteServiceEndModes.AuthTimeout, session.GetResult().EndMode);
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public async Task Start_not_confirmed_by_workflow_is_OutcomeUnknown_after_restart(bool entered)
+		{
+			var session = Create(new FakeController(8));
+			Assert.True(await session.StartAsync());
+			if (entered) {
+				await session.MarkWorkflowEnteredAsync();
+			}
+
+			var restarted = OpenJournal();
+
+			Assert.True(restarted.TryGet(__sessionId, out var record));
+			Assert.Equal(!entered, record.StartPending);
+			Assert.Equal(entered ? AgentResultCodes.Completed : AgentResultCodes.OutcomeUnknown, record.ResultCode);
+			Assert.Equal(RemoteServiceEndModes.ProcessRestart, record.Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!.EndMode);
+		}
+
+		[Fact]
+		public async Task Agent_sees_only_what_is_on_disk_and_failed_save_is_retried()
+		{
+			var journal = OpenJournal();
+			var session = Create(new FakeController(8), journal);
+			Assert.True(await session.StartAsync());
+			await session.MarkWorkflowEnteredAsync();
+			var before = session.GetResult();
+			var publishedBefore = _status.Current.OperationSequence;
+			journal.FailWrite = _ => true;
+
+			Assert.Equal(PresenceCodeResult.Rejected, await session.SubmitPresenceCodeAsync("1"));
+
+			// Upis nije na disku: Agent ga ne vidi i redni broj se ne objavljuje (posle pada ga ne bi ni bilo).
+			var seen = session.GetResult();
+			Assert.Equal(before.LastSequence, seen.LastSequence);
+			Assert.Equal(0, seen.FailedAuthAttempts);
+			Assert.Equal(publishedBefore, _status.Current.OperationSequence);
+			Assert.Equal(1, RemoteServiceLimits.MaxAuthAttempts - session.RemainingAuthAttempts);    // ekran vidi memoriju
+
+			journal.FailWrite = null;
+			await WaitUntilAsync(() => session.GetResult().LastSequence > before.LastSequence);
+			var saved = session.GetResult();
+			Assert.Equal(1, saved.FailedAuthAttempts);
+			await WaitUntilAsync(() => _status.Current.OperationSequence == saved.LastSequence);
+			var onDisk = JsonSerializer.Deserialize<AgentOperationRecord>(File.ReadAllBytes(Path.Combine(Folder, AgentOperationJournal.FileNameOf(__sessionId))), AgentJson.Options)!;
+			Assert.Equal(1, onDisk.Result!.Value.Deserialize<RemoteServiceResult>(AgentJson.Options)!.FailedAuthAttempts);
+		}
+
 		// --- pomoć kuriru ---
 
 		[Fact]
@@ -816,6 +899,7 @@ namespace TopPos.Kiosk.Tests
 			var session = Create(new FakeController(8), journal, kind: RemoteServiceKinds.CourierAssist);
 
 			Assert.True(await session.StartAsync());
+			await session.MarkWorkflowEnteredAsync();
 
 			Assert.True(session.IsCourierAssist);
 			Assert.Equal(RemoteServiceKinds.CourierAssist, _status.Current.Activity);
@@ -889,6 +973,7 @@ namespace TopPos.Kiosk.Tests
 			var controller = new FakeController(8);
 			var session = Create(controller, kind: RemoteServiceKinds.CourierAssist);
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 
 			Assert.Equal(AgentResultCodes.TechnicianNotPresent, (await session.StartOpenDoorsAsync([5], false, DoorOpenSources.Portal, "r1")).ResultCode);
 			Assert.Empty(controller.Opened);
@@ -955,6 +1040,7 @@ namespace TopPos.Kiosk.Tests
 			var session = Create(new FakeController(8), baseline: baseline);
 
 			Assert.True(await session.StartAsync());
+			await session.MarkWorkflowEnteredAsync();
 
 			var result = session.GetResult(includeDoorStates: true);
 			Assert.Equal([(2, DoorStateValues.Open), (3, DoorStateValues.Unknown)], States(result));
@@ -1181,6 +1267,7 @@ namespace TopPos.Kiosk.Tests
 			var invalidated = new ConcurrentQueue<int>();
 			var session = Create(controller, invalidateDoorWatcher: invalidated.Enqueue);
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 			await session.SubmitPresenceCodeAsync(__code);
 
 			await OpenAndWait(session, [5, 6], requestId: "r1");
@@ -1194,6 +1281,7 @@ namespace TopPos.Kiosk.Tests
 			var controller = new FakeController(8);
 			var session = Create(controller, baseline: Baseline((2, true), (3, null)));
 			await session.StartAsync();
+			await session.MarkWorkflowEnteredAsync();
 
 			var (_, ended) = await session.EndFromPortalAsync();
 

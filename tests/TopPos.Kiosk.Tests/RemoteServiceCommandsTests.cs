@@ -119,7 +119,7 @@ namespace TopPos.Kiosk.Tests
 		private async Task<Kiosk> StartKiosk(bool started = true, string lifecycle = KioskLifecycles.Ready, bool? operational = true,
 											 IReadOnlyList<int>? unavailableModules = null, Func<RemoteServiceSession, ValueTask>? showSession = null,
 											 Func<IRemoteServiceHost, IRemoteServiceHost>? wrapHost = null, DoorStatesSnapshot? doorStates = null,
-											 TimeSpan? doorScanInterval = null, int serviceDoorNumber = 0)
+											 TimeSpan? doorScanInterval = null, int serviceDoorNumber = 0, Func<Task>? pauseDoorWatcher = null)
 		{
 			var time = new ManualTime(DateTimeOffset.UtcNow);
 			var status = new KioskStatusSource(TestAgentClient.LockerId, logger: null, time);
@@ -131,7 +131,7 @@ namespace TopPos.Kiosk.Tests
 			var journal = new AgentOperationJournal(JournalFolder, logger: null, time);
 			journal.Initialize(RemoteServiceManager.Recoverers);
 			var controller = new FakeController(8);
-			var host = new WorkflowRemoteServiceHost(m, coordinator, () => unavailableModules ?? [], () => Task.CompletedTask, logger: null, showSession,
+			var host = new WorkflowRemoteServiceHost(m, coordinator, () => unavailableModules ?? [], pauseDoorWatcher ?? (() => Task.CompletedTask), logger: null, showSession,
 													 () => doorStates);
 			var manager = new RemoteServiceManager(journal, status, controller, wrapHost?.Invoke(host) ?? host,
 												   new RemoteServiceSettings { LockerBoxCount = 16, DeadlineCheckInterval = null, DoorScanInterval = doorScanInterval,
@@ -419,15 +419,22 @@ namespace TopPos.Kiosk.Tests
 		[Fact]
 		public async Task Local_service_does_not_enter_workflow_after_start_deadline()
 		{
-			var k = await StartKiosk();
+			int pauses = 0;
+			var k = await StartKiosk(pauseDoorWatcher: () => { Interlocked.Increment(ref pauses); return Task.CompletedTask; });
 			int commits = 0;
 
 			var refused = await BeginLocal(k, attemptId: "attempt-7", tryCommitStart: () => { commits++; return false; });
 
 			Assert.Equal(1, commits);
 			Assert.Equal(AgentResultCodes.InternalError, refused.ResultCode);
-			Assert.Contains("Rok za početak", refused.Message);
+			Assert.Equal(ServiceUnlockOutcome.StartTimeoutMessage, refused.Message);
 			await WaitUntilAsync(() => k.C.Owner == null);
+			// Odbijen početak se zatvara bez čitanja vrata: čitanje bi ponovo zaustavilo DoorWatcher posle oslobađanja rezervacije.
+			Assert.Empty(k.Controller.CheckedModules);
+			Assert.Equal(0, pauses);
+			var asked = await k.Send(k.Result("attempt-7"));
+			Assert.Equal(AgentResultCodes.InternalError, asked.ResultCode);
+			Assert.Null(asked.Result);    // sesija koja nije počela nema rezultat za Agenta
 			Assert.Equal(S.Start, k.M.State);
 			Assert.Null(k.Manager.Current);
 			Assert.Null(k.Status.Current.ActiveOperationId);
@@ -436,6 +443,194 @@ namespace TopPos.Kiosk.Tests
 			Assert.Empty(k.Controller.Opened);
 
 			Assert.Equal(AgentResultCodes.Completed, (await BeginLocal(k, attemptId: "attempt-8", tryCommitStart: () => true)).ResultCode);
+		}
+
+		private sealed class ThrowingQuery : IAgentQueryHandler
+		{
+			public string Command => AgentCommands.GetCommandResult;
+			public AgentCommandResult Handle(AgentRequest request) => throw new InvalidOperationException("test");
+		}
+
+		[Fact]
+		public async Task Failed_read_is_NotReady_so_agent_asks_again()
+		{
+			var k = await StartKiosk();
+			var dispatcher = new AgentCommandDispatcher([], logger: null, k.Time, queries: [new ThrowingQuery()]);
+
+			var result = dispatcher.Dispatch(k.Result("bilo-koji"), __peer)!;
+
+			// InternalError za sesiju znači trajno odbijen početak, pa greška pri čitanju mora biti privremena.
+			Assert.Equal(AgentResultCodes.NotReady, result.ResultCode);
+		}
+
+		[Fact]
+		public async Task Session_not_yet_accepted_by_workflow_has_no_result_for_agent()
+		{
+			var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var k = await StartKiosk(wrapHost: host => new GatedHost(host, held, gate.Task));
+
+			var starting = BeginLocal(k, attemptId: "attempt-9");
+			await held.Task.WaitAsync(__wait);
+			var early = await k.Send(k.Result("attempt-9"));
+			Assert.Equal(AgentResultCodes.InProgress, early.ResultCode);
+			Assert.Null(early.Result);
+
+			gate.SetResult();
+			Assert.Equal(AgentResultCodes.Completed, (await starting).ResultCode);
+			var live = await k.Send(k.Result("attempt-9"));
+			Assert.Equal(AgentResultCodes.InProgress, live.ResultCode);
+			Assert.Equal("attempt-9", Read<RemoteServiceResult>(live).UnlockAttemptId);
+		}
+
+		[Fact]
+		public async Task Refused_start_without_written_end_is_OutcomeUnknown_after_restart()
+		{
+			AgentOperationJournal? journal = null;
+			var k = await StartKiosk(wrapHost: host => new RefusingHost(host, beforeRefusal: () => journal!.FailWrite = _ => true));
+			journal = k.Journal;
+			var begin = k.Begin();
+
+			Assert.Equal(AgentResultCodes.InternalError, (await k.Send(begin)).ResultCode);
+			var refused = await k.Send(k.Result(begin.RequestId));
+			Assert.Equal(AgentResultCodes.InternalError, refused.ResultCode);
+			Assert.Null(refused.Result);
+
+			// Restart: na disku je samo početni zapis (workflow ga nije potvrdio), pa sesija nije „počela i završena restartom".
+			var restarted = await StartKiosk();
+			var after = await restarted.Send(restarted.Result(begin.RequestId));
+			Assert.Equal(AgentResultCodes.OutcomeUnknown, after.ResultCode);
+			Assert.Null(after.Result);
+		}
+
+		[Fact]
+		public async Task Opening_without_its_record_is_OutcomeUnknown_from_session_record_after_restart()
+		{
+			var k = await StartKiosk();
+			var sessionId = await k.BeginActive();
+			k.Journal.FailWrite = r => r.Command == AgentCommands.OpenDoors;
+			var open = k.Open(sessionId, [3]);
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(open)).ResultCode);
+			await WaitUntilAsync(() => k.Controller.Opened.Contains(3) && k.Manager.Current?.IsOpening == false);
+			await WaitUntilAsync(() => Read<RemoteServiceResult>(k.Manager.GetCommandResult(sessionId, null)).Openings.Count == 1);
+
+			var restarted = await StartKiosk();
+			// Oštećen rezultat druge sesije ne zaustavlja pretragu.
+			await restarted.Journal.SaveAsync(new AgentOperationRecord {
+				RequestId = "corrupt", Command = AgentCommands.BeginRemoteService, ResultCode = AgentResultCodes.Completed,
+				Result = JsonSerializer.SerializeToElement(new { openings = "nije niz" }),
+			});
+			var after = await restarted.Send(restarted.Result(open.RequestId));
+			Assert.Equal(AgentResultCodes.ResultNotFound, (await restarted.Send(restarted.Result("nepoznat"))).ResultCode);
+
+			Assert.Equal(AgentResultCodes.OutcomeUnknown, after.ResultCode);
+			var result = Read<OpenDoorsResult>(after);
+			Assert.Equal(sessionId, result.SessionId);
+			Assert.False(result.Finished);
+			Assert.Equal([(3, DoorOpenOutcomes.OpenConfirmed)], result.Openings.Select(o => (o.DoorNumber, o.Outcome)));
+		}
+
+		/// <summary>Host koji posle uspešnog ulaska u workflow izvrši <paramref name="after"/> pre povratka (npr. kvar diska, kraj sa ekrana).</summary>
+		private sealed class AfterEntryHost(IRemoteServiceHost inner, Func<RemoteServiceSession, Task> after) : IRemoteServiceHost
+		{
+			public KioskLease? TryReserve(string source) => inner.TryReserve(source);
+			public void Release(KioskLease lease) => inner.Release(lease);
+			public async Task<bool> StartAsync(KioskLease lease, RemoteServiceSession session)
+			{
+				bool entered = await inner.StartAsync(lease, session).ConfigureAwait(false);
+				await after(session).ConfigureAwait(false);
+				return entered;
+			}
+			public void End(KioskLease lease) => inner.End(lease);
+			public IReadOnlyList<int> GetUnavailableModules() => inner.GetUnavailableModules();
+			public Task PauseDoorWatcherAsync() => inner.PauseDoorWatcherAsync();
+		}
+
+		[Fact]
+		public async Task Start_whose_confirmation_is_not_written_is_refused_and_ends()
+		{
+			AgentOperationJournal? journal = null;
+			var k = await StartKiosk(wrapHost: host => new AfterEntryHost(host, _ => { journal!.FailWrite = _ => true; return Task.CompletedTask; }));
+			journal = k.Journal;
+			var begin = k.Begin();
+
+			// Prihvatanje nije na disku: posle pada bi zapis značio „nije potvrđena“, pa Agent ne dobija „počela“.
+			var started = await k.Send(begin);
+			Assert.Equal(AgentResultCodes.InternalError, started.ResultCode);
+			await WaitUntilAsync(() => k.C.Owner == null && k.Manager.Current == null);
+			Assert.Equal(S.Start, k.M.State);
+			var asked = await k.Send(k.Result(begin.RequestId));
+			Assert.Equal(AgentResultCodes.InternalError, asked.ResultCode);
+			Assert.Null(asked.Result);
+
+			journal.FailWrite = null;
+			var restarted = await StartKiosk();
+			Assert.Equal(AgentResultCodes.OutcomeUnknown, (await restarted.Send(restarted.Result(begin.RequestId))).ResultCode);
+		}
+
+		[Fact]
+		public async Task Screen_end_before_the_owner_confirms_start_keeps_the_session_result()
+		{
+			var k = await StartKiosk(wrapHost: host => new AfterEntryHost(host, session => session.EndFromScreenAsync()));
+
+			var started = await BeginLocal(k, attemptId: "attempt-11");
+			Assert.Equal(AgentResultCodes.Completed, started.ResultCode);
+			await WaitUntilAsync(() => k.Manager.Current == null);
+
+			var asked = await k.Send(k.Result("attempt-11"));
+			Assert.Equal(AgentResultCodes.Completed, asked.ResultCode);
+			Assert.Equal(RemoteServiceEndModes.ScreenConfirmed, Read<RemoteServiceResult>(asked).EndMode);
+			Assert.True(k.Journal.TryGet("attempt-11", out var record));
+			Assert.False(record.StartPending);
+		}
+
+		[Fact]
+		public async Task Agent_sees_last_saved_state_while_the_end_is_being_written()
+		{
+			var k = await StartKiosk();
+			var sessionId = await k.BeginActive();
+			var holding = new ManualResetEventSlim();
+			var release = new ManualResetEventSlim();
+			k.Journal.FailWrite = r => {
+				if (r.RequestId == sessionId && r.ResultCode != AgentResultCodes.InProgress) {
+					holding.Set();
+					release.Wait(__wait);
+				}
+				return false;
+			};
+
+			var ending = k.Send(k.End(sessionId));
+			Assert.True(holding.Wait(__wait));
+			var during = await k.Send(k.Result(sessionId));
+			release.Set();
+
+			Assert.Equal(AgentResultCodes.InProgress, during.ResultCode);
+			Assert.Equal(RemoteServicePhases.Active, Read<RemoteServiceResult>(during).Phase);
+			Assert.Equal(AgentResultCodes.Completed, (await ending).ResultCode);
+			var after = await k.Send(k.Result(sessionId));
+			Assert.Equal(AgentResultCodes.Completed, after.ResultCode);
+			Assert.Equal(RemoteServicePhases.Ended, Read<RemoteServiceResult>(after).Phase);
+		}
+
+		[Fact]
+		public async Task Opening_is_finished_for_agent_only_when_its_record_is_on_disk()
+		{
+			var k = await StartKiosk();
+			var sessionId = await k.BeginActive();
+			k.Journal.FailWrite = r => r.Command == AgentCommands.OpenDoors && r.ResultCode == AgentResultCodes.Completed;
+			var open = k.Open(sessionId, [3]);
+			Assert.Equal(AgentResultCodes.InProgress, (await k.Send(open)).ResultCode);
+			await WaitUntilAsync(() => k.Manager.Current?.IsOpening == false);
+
+			var pending = await k.Send(k.Result(open.RequestId));
+			Assert.Equal(AgentResultCodes.InProgress, pending.ResultCode);
+			Assert.False(Read<OpenDoorsResult>(pending).Finished);
+
+			k.Journal.FailWrite = null;    // ponavljanje upisa uspeva
+			await WaitUntilAsync(() => k.Manager.GetCommandResult(open.RequestId, null).ResultCode == AgentResultCodes.Completed);
+			var done = Read<OpenDoorsResult>(await k.Send(k.Result(open.RequestId)));
+			Assert.True(done.Finished);
+			Assert.Equal([(3, DoorOpenOutcomes.OpenConfirmed)], done.Openings.Select(o => (o.DoorNumber, o.Outcome)));
 		}
 
 		[Fact]

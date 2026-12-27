@@ -114,11 +114,14 @@ namespace TopPos.Kiosk.AgentCommunication
 			get { lock (_lock) { return _current; } }
 		}
 
-		/// <summary>Sesija sa zadatim ID-om dok nije završena; null za nepoznatu ili završenu.</summary>
+		/// <summary>
+		/// Sesija sa zadatim ID-om dok kraj nije upisan i objavljen (<see cref="RemoteServiceSession.IsEndSettled"/>); null za
+		/// nepoznatu ili završenu. Dok se kraj upisuje, Agent vidi poslednje upisano stanje.
+		/// </summary>
 		public RemoteServiceSession? Find(string sessionId)
 		{
 			lock (_lock) {
-				return _current is { } session && session.SessionId == sessionId && session.Phase != RemoteServicePhases.Ended ? session : null;
+				return _current is { } session && session.SessionId == sessionId && !session.IsEndSettled ? session : null;
 			}
 		}
 
@@ -313,13 +316,19 @@ namespace TopPos.Kiosk.AgentCommunication
 				// Kraj nije upisan na disk → InternalError, kao kad dnevnik nije dostupan na početku; sesija ga upisuje u memoriju
 				// dnevnika pre objave kraja.
 				AgentCommandResult busy = session.IsStartDeclined
-					? new(AgentResultCodes.InternalError, $"Rok za početak je istekao; {Lower(session.Kind)} nije počela.")
+					? new(AgentResultCodes.InternalError, ServiceUnlockOutcome.StartTimeoutMessage)
 					: new(AgentResultCodes.Busy, $"Kiosk je u međuvremenu zauzet; {Lower(session.Kind)} nije počela.");
 				AgentCommandResult failed = new(AgentResultCodes.InternalError, $"Dnevnik operacija nije dostupan; {Lower(session.Kind)} nije počela.");
 				bool saved = await session.AbortStartAsync((busy.ResultCode, busy.Message!), (failed.ResultCode, failed.Message!)).ConfigureAwait(false);
 				return saved ? busy : failed;
 			}
-			session.MarkWorkflowEntered();
+			if (!await session.MarkWorkflowEnteredAsync().ConfigureAwait(false)) {
+				// Bez upisane potvrde posle pada bi zapis značio „nije potvrđena“ (OutcomeUnknown), pa Agent ne sme dobiti „počela“.
+				_logger?.LogError($"{nameof(RemoteServiceManager)}: potvrda početka sesije {session.SessionId} nije upisana u dnevnik; sesija se završava.");
+				AgentCommandResult notConfirmed = new(AgentResultCodes.InternalError, $"Dnevnik operacija nije dostupan; {Lower(session.Kind)} nije počela.");
+				await session.FailStartAsync((notConfirmed.ResultCode, notConfirmed.Message!)).ConfigureAwait(false);
+				return notConfirmed;
+			}
 			session.StartDoorScan();
 			var result = session.GetResult();
 			var notes = new List<string>();
@@ -457,14 +466,22 @@ namespace TopPos.Kiosk.AgentCommunication
 		public AgentCommandResult GetCommandResult(string requestId, int? afterSequence, bool includeDoorStates = false)
 		{
 			if (!_journal.TryGet(requestId, out var record)) {
-				return new(AgentResultCodes.ResultNotFound, "Kiosk nema zapis o ovom zahtevu (zapisi se čuvaju 7 dana).");
+				return OpeningFromSessionRecords(requestId)
+					?? new(AgentResultCodes.ResultNotFound, "Kiosk nema zapis o ovom zahtevu (zapisi se čuvaju 7 dana).");
 			}
 			switch (record.Command) {
 				case AgentCommands.BeginRemoteService:
 				case AgentCommands.BeginCourierAssist:
 				case AgentCommands.ServiceUnlockResult:
+					// Sesija koju workflow nije prihvatio nema rezultat za Agenta: dok početak traje InProgress (pitaj ponovo), a
+					// odbijen ili posle restarta nepotvrđen početak samo konačan kod (Agent ne sme da prati sesiju koja nije počela).
 					if (Find(requestId) is { } live) {
-						return new(AgentResultCodes.InProgress, null) { Result = ToResult(live.GetResult(afterSequence, includeDoorStates)) };
+						return live.IsStartConfirmed
+							? new(AgentResultCodes.InProgress, null) { Result = ToResult(live.GetResult(afterSequence, includeDoorStates)) }
+							: new(AgentResultCodes.InProgress, $"{RemoteServiceSession.Describe(live.Kind)} još počinje.");
+					}
+					if (record.StartPending) {
+						return new(record.IsFinished ? record.ResultCode : AgentResultCodes.InProgress, record.Message);
 					}
 					return new(record.ResultCode, record.Message) { Result = ToResult(ReadSessionResult(record, afterSequence, includeDoorStates: includeDoorStates)) };
 				case AgentCommands.OpenDoors:
@@ -472,6 +489,35 @@ namespace TopPos.Kiosk.AgentCommunication
 				default:
 					return new(record.ResultCode, record.Message) { Result = record.Result };
 			}
+		}
+
+		/// <summary>
+		/// Otvaranje čiji zapis nije stigao na disk pre prekida programa (namera i ishodi jesu, u zapisu sesije): ishod je
+		/// <see cref="AgentResultCodes.OutcomeUnknown"/>, kao za otvaranje prekinuto restartom; null kad ga nema ni u jednoj sesiji.
+		/// </summary>
+		private AgentCommandResult? OpeningFromSessionRecords(string requestId)
+		{
+			foreach (var session in _journal.FindAll(r => RemoteServiceSession.IsStartCommand(r.Command) && r.IsFinished)) {
+				RemoteServiceResult? result;
+				try {
+					result = ReadSessionResult(session, afterSequence: null, page: false);
+				}
+				catch (Exception ex) when (ex is JsonException or NotSupportedException) {
+					// Oštećen rezultat jedne sesije ne sme da zaustavi pretragu ostalih.
+					_logger?.LogWarning($"{nameof(RemoteServiceManager)}: rezultat sesije {session.RequestId} nije čitljiv ({ex.Message}); preskače se.");
+					continue;
+				}
+				if (result == null) {
+					continue;
+				}
+				var openings = result.Openings.Where(o => o.RequestId == requestId).OrderBy(o => o.Sequence).ToList();
+				if (openings.Count > 0) {
+					return new(AgentResultCodes.OutcomeUnknown, "Zapis otvaranja nije upisan pre prekida programa; ishodi vrata su iz zapisa sesije.") {
+						Result = ToResult(new OpenDoorsResult { SessionId = result.SessionId, Finished = false, Openings = openings }),
+					};
+				}
+			}
+			return null;
 		}
 
 		private AgentCommandResult OpenDoorsResultOf(AgentOperationRecord record, string? message)

@@ -33,6 +33,12 @@ namespace TopPos.Kiosk.AgentCommunication
 
 		public DateTimeOffset UpdatedUtc { get; init; }
 
+		/// <summary>
+		/// Početak operacije koji kiosk još nije potvrdio (servisna sesija: workflow je nije prihvatio). Takav zapis posle
+		/// restarta ne znači da je operacija počela. Zapisi pre ovog polja: false.
+		/// </summary>
+		public bool StartPending { get; init; }
+
 		public bool IsFinished => ResultCode != AgentResultCodes.InProgress;
 	}
 
@@ -145,6 +151,17 @@ namespace TopPos.Kiosk.AgentCommunication
 				return _records.TryGetValue(requestId, out record!);
 			}
 		}
+
+		/// <summary>Zapisi koji zadovoljavaju <paramref name="match"/> (kopija spiska; poziva se retko, npr. posle restarta).</summary>
+		public IReadOnlyList<AgentOperationRecord> FindAll(Func<AgentOperationRecord, bool> match)
+		{
+			lock (_lock) {
+				return _records.Values.Where(match).ToList();
+			}
+		}
+
+		/// <summary>Testovi: upis na disk ne uspeva dok vraća true (ubačena greška, na svakoj platformi).</summary>
+		internal Func<AgentOperationRecord, bool>? FailWrite { get; set; }
 
 		/// <summary>
 		/// Upisuje zapis (nov ili izmenjen) u memoriju i na disk; <see cref="AgentOperationRecord.UpdatedUtc"/> postavlja
@@ -265,6 +282,9 @@ namespace TopPos.Kiosk.AgentCommunication
 					if (_records.TryGetValue(record.RequestId, out var latest)) {
 						record = latest;
 					}
+				}
+				if (FailWrite?.Invoke(record) == true) {
+					throw new IOException("Ubačena greška upisa (test).");
 				}
 				var json = JsonSerializer.SerializeToUtf8Bytes(record, AgentJson.Options);
 				await using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None)) {

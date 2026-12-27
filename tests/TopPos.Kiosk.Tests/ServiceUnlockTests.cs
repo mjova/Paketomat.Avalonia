@@ -256,6 +256,35 @@ namespace TopPos.Kiosk.Tests
 			Assert.False(outcome.TryBeginStart());
 		}
 
+		private sealed class StepTime : TimeProvider
+		{
+			public long Ticks;
+			public override long GetTimestamp() => Ticks;
+			public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+		}
+
+		[Fact]
+		public async Task Guard_after_deadline_declines_start_even_before_the_timer()
+		{
+			var time = new StepTime();
+			using var unlock = new ServiceUnlockCoordinator(logger: null, time, startTimeout: TimeSpan.FromMinutes(10));
+			var agent = new Agent();
+			unlock.HandleState(1, Available(), agent.Send);
+			var submit = unlock.SubmitAsync(__key);
+			var attempt = await agent.NextAsync();
+			var response = unlock.HandleResult(1, Result(attempt.AttemptId, ServiceUnlockResults.Ok));
+			var outcome = await submit.WaitAsync(__wait);
+
+			time.Ticks += TimeSpan.FromMinutes(11).Ticks;    // rok je prošao, a tajmer čekanja još nije javio istek
+			Assert.False(outcome.IsStartDeclined);
+			Assert.False(outcome.TryBeginStart());
+
+			Assert.True(outcome.IsStartDeclined);
+			var answer = await response.Pending!.WaitAsync(__wait);
+			Assert.Equal(AgentResultCodes.InternalError, answer.ResultCode);
+			Assert.Equal(ServiceUnlockOutcome.StartTimeoutMessage, answer.Message);
+		}
+
 		[Fact]
 		public async Task Session_started_before_deadline_answers_with_its_own_outcome()
 		{
